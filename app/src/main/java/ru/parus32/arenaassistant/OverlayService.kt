@@ -149,26 +149,9 @@ class OverlayService : Service() {
             bitmap = imageToBitmap(image)
             image.close()
             val api = tess ?: throw IllegalStateException("OCR не инициализирован")
-            // Upscale and increase contrast: Hearthstone card-title lettering is small
-            // and decorative, so raw full-screen OCR often misses it.
-            val enhanced = enhanceForOcr(bitmap)
-            val recognized = StringBuilder()
-            try {
-                for (mode in listOf(11, 6, 3)) {
-                    api.setImage(enhanced)
-                    api.setPageSegMode(mode)
-                    recognized.append(api.getUTF8Text().orEmpty()).append("\n")
-                }
-                // A second pass on the unmodified frame helps with gold lettering.
-                for (mode in listOf(11, 6)) {
-                    api.setImage(bitmap)
-                    api.setPageSegMode(mode)
-                    recognized.append(api.getUTF8Text().orEmpty()).append("\n")
-                }
-            } finally {
-                enhanced.recycle()
-            }
-            val text = recognized.toString()
+            // OCR the three card columns separately. On a full game screen the
+            // decorative title text is too small for reliable page segmentation.
+            val text = recognizeCardTitles(bitmap, api)
             val heroClass = getSharedPreferences("arena_assistant", MODE_PRIVATE).getString("hero_class", "any") ?: "any"
             val matches = cardCatalog?.findFromOcr(text, heroClass).orEmpty()
             val tracker = deckTracker
@@ -197,6 +180,38 @@ class OverlayService : Service() {
         }
     }
 
+
+    private fun recognizeCardTitles(source: Bitmap, api: TessBaseAPI): String {
+        val recognized = StringBuilder()
+
+        // Keep one full-frame sparse-text pass for unusual layouts.
+        api.setImage(source)
+        api.setPageSegMode(11)
+        recognized.append(api.getUTF8Text().orEmpty()).append("\n")
+
+        // Hearthstone Arena presents three large cards side by side. Overlapping
+        // vertical crops make each title much larger relative to the OCR canvas.
+        val cropWidth = (source.width * 0.46f).toInt().coerceIn(1, source.width)
+        val starts = listOf(0, (source.width - cropWidth) / 2, source.width - cropWidth).distinct()
+
+        for (left in starts) {
+            var crop: Bitmap? = null
+            var enhanced: Bitmap? = null
+            try {
+                crop = Bitmap.createBitmap(source, left, 0, cropWidth, source.height)
+                enhanced = enhanceForOcr(crop)
+                for (mode in listOf(11, 6, 7)) {
+                    api.setImage(enhanced)
+                    api.setPageSegMode(mode)
+                    recognized.append(api.getUTF8Text().orEmpty()).append("\n")
+                }
+            } finally {
+                enhanced?.recycle()
+                crop?.recycle()
+            }
+        }
+        return recognized.toString()
+    }
 
     private fun enhanceForOcr(source: Bitmap): Bitmap {
         val width = (source.width * 1.5f).toInt().coerceAtLeast(1)
