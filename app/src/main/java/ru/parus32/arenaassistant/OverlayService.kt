@@ -90,7 +90,7 @@ class OverlayService : Service() {
             }
             TessBaseAPI().also { api ->
                 if (!api.init(base.absolutePath, "rus+eng")) {
-                    api.end()
+                    api.recycle()
                     throw IllegalStateException("Не удалось загрузить языковые модели")
                 }
                 tess = api
@@ -220,7 +220,7 @@ class OverlayService : Service() {
         imageReader?.close()
         projection?.stop()
         worker?.quitSafely()
-        tess?.end()
+        tess?.recycle()
         panel?.let { if (::windowManager.isInitialized) windowManager.removeView(it) }
         panel = null
         super.onDestroy()
