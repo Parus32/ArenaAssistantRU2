@@ -148,11 +148,12 @@ class OverlayService : Service() {
             val text = api.getUTF8Text().orEmpty()
             val lines = text.lines().map { it.trim() }.filter { it.length >= 3 }.distinct().take(20)
             val normalized = lines.joinToString("\n")
-            val matches = cardCatalog?.findFromOcr(text).orEmpty()
+            val heroClass = getSharedPreferences("arena_assistant", MODE_PRIVATE).getString("hero_class", "any") ?: "any"
+            val matches = cardCatalog?.findFromOcr(text, heroClass).orEmpty()
             val display = if (matches.isNotEmpty()) {
-                "КАРТЫ НА ЭКРАНЕ · ПРЕДВАРИТЕЛЬНО\n" +
-                    matches.joinToString("\n") { "${it.name} — ${it.score}/100" } +
-                    "\n\nОценка ориентировочная, без учёта текущей колоды."
+                "КАРТЫ НА ЭКРАНЕ\n" +
+                    matches.joinToString("\n") { "${it.name} — ${it.score} · ${it.scoreSource}" } +
+                    "\n\nРейтинг зависит от выбранного класса; синергия с набранной колодой пока не учитывается."
             } else if (normalized.isNotBlank()) {
                 "Текст найден, но названия карт не совпали с базой.\n" + normalized.take(500)
             } else "Ищу названия карт на экране…"
