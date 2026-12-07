@@ -18,7 +18,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 
 class MainActivity : ComponentActivity() {
     private val heroClasses = listOf(
-        "Все классы" to "any",
+        "Выбери класс (общие оценки)" to "any",
         "Рыцарь смерти" to "death-knight",
         "Охотник на демонов" to "demon-hunter",
         "Друид" to "druid",
@@ -52,7 +52,7 @@ class MainActivity : ComponentActivity() {
             setPadding(28, 24, 28, 20)
         }
         layout.addView(TextView(this).apply {
-            text = "Arena Assistant RU\n\nВыберите класс Арены, затем разрешите показ поверх игры и запуск распознавания. После выбора карты нажмите «Запомнить выбор» в плавающем окне — помощник учтёт кривую и племена. «Новая колода» начинает новый набор."
+            text = "Arena Assistant RU\n\nВыберите класс Арены — от него зависят оценки. Затем разрешите показ поверх игры и запуск распознавания. После выбора карты нажмите «Запомнить выбор» в плавающем окне — помощник учтёт кривую и племена. «Новая колода» начинает новый набор."
             textSize = 16f
         })
         layout.addView(TextView(this).apply {
