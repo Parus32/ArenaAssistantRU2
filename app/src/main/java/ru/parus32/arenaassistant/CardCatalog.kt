@@ -109,35 +109,36 @@ class CardCatalog(context: Context) {
         }
 
     fun findFromOcr(ocrText: String, heroClassKey: String = "any", progress: (String) -> Unit = {}): List<ArenaCard> {
+        // Scan the entire OCR output. UI labels and overlay text may precede card titles.
         val words = ocrText.lowercase(Locale.ROOT)
             .replace("ё", "е")
             .split(Regex("[^\\p{L}\\p{N}]+"))
-            .asSequence()
             .filter { it.length >= 2 }
-            .take(30)
-            .toList()
+            .take(500)
 
         val candidates = LinkedHashSet<String>()
         for (i in words.indices) {
-            var phrase = ""
-            for (j in i until minOf(words.size, i + 4)) {
-                phrase += words[j]
-                if (phrase.length in 5..32) candidates.add(phrase)
-                phrase = phrase.dropLast(words[j].length)
-                if (candidates.size >= 100) break
+            val phrase = StringBuilder()
+            for (j in i until minOf(words.size, i + 5)) {
+                phrase.append(words[j])
+                if (phrase.length in 5..40) candidates.add(phrase.toString())
             }
-            if (candidates.size >= 100) break
         }
-        if (candidates.isEmpty()) return emptyList()
+        // Sample across the whole screen text instead of stopping at its beginning.
+        val candidateList = candidates.toList().let { all ->
+            if (all.size <= 600) all
+            else all.chunked((all.size + 599) / 600).map { it.last() }
+        }
+        if (candidateList.isEmpty()) return emptyList()
         progress("Подготовка индекса карт…")
 
         // Cached trigram index tolerates OCR errors in the first character while
         // keeping the number of expensive edit-distance comparisons bounded.
         val index = eligibleIndex(heroClassKey)
-        progress("Проверяю ${candidates.size} вариантов текста…")
+        progress("Проверяю ${candidateList.size} вариантов текста…")
         val found = LinkedHashMap<String, Pair<RawCard, Double>>()
         var checked = 0
-        for (candidate in candidates) {
+        for (candidate in candidateList) {
             val candidateGrams = trigrams(candidate)
             val shortlist = LinkedHashMap<String, Triple<RawCard, String, Int>>()
             val minLength = (candidate.length - 2).coerceAtLeast(5)
@@ -176,7 +177,7 @@ class CardCatalog(context: Context) {
                 if (old == null || ratio > old.second) found[card.name] = card to ratio
             }
             checked++
-            if (checked % 20 == 0) progress("Проверено вариантов: $checked/${candidates.size}…")
+            if (checked % 20 == 0) progress("Проверено вариантов: $checked/${candidateList.size}…")
         }
         progress("Совпадений найдено: ${found.size}. Формирую результат…")
 
