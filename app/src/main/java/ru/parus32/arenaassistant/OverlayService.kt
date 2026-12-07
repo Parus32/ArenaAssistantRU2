@@ -5,9 +5,18 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.Image
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.view.Gravity
 import android.view.MotionEvent
@@ -16,10 +25,25 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
 
 class OverlayService : Service() {
     private lateinit var windowManager: WindowManager
     private var panel: LinearLayout? = null
+    private var resultText: TextView? = null
+    private var projection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private var worker: HandlerThread? = null
+    private val busy = AtomicBoolean(false)
+    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    private var screenWidth = 0
+    private var screenHeight = 0
+    private var density = 1
 
     override fun onCreate() {
         super.onCreate()
@@ -27,84 +51,136 @@ class OverlayService : Service() {
         showOverlay()
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val code = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
+        val data = if (Build.VERSION.SDK_INT >= 33)
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        else @Suppress("DEPRECATION") intent?.getParcelableExtra(EXTRA_RESULT_DATA) as? Intent
+        if (code != 0 && data != null && projection == null) startCapture(code, data)
+        return START_NOT_STICKY
+    }
+
     private fun makeNotification(): Notification {
         val channelId = "arena_assistant_overlay"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(channelId, "Arena Assistant",
-                NotificationManager.IMPORTANCE_LOW)
+            val channel = NotificationChannel(channelId, "Arena Assistant", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             Notification.Builder(this, channelId) else Notification.Builder(this)
         return builder.setContentTitle("Arena Assistant RU")
-            .setContentText("Плавающий помощник активен")
-            .setSmallIcon(android.R.drawable.ic_menu_info_details)
-            .setOngoing(true)
-            .build()
+            .setContentText("Локальное распознавание экрана активно")
+            .setSmallIcon(android.R.drawable.ic_menu_info_details).setOngoing(true).build()
+    }
+
+    private fun startCapture(code: Int, data: Intent) {
+        try {
+            val metrics = resources.displayMetrics
+            screenWidth = metrics.widthPixels
+            screenHeight = metrics.heightPixels
+            density = metrics.densityDpi
+            worker = HandlerThread("arena-screen-reader").also { it.start() }
+            val handler = Handler(worker!!.looper)
+            imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
+            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projection = manager.getMediaProjection(code, data)
+            projection?.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() { stopSelf() }
+            }, handler)
+            virtualDisplay = projection?.createVirtualDisplay(
+                "ArenaAssistantCapture", screenWidth, screenHeight, density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                imageReader?.surface, null, handler
+            )
+            imageReader?.setOnImageAvailableListener({ reader ->
+                val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+                if (!busy.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
+                processImage(image)
+            }, handler)
+            resultText?.text = "Экран подключён. Ищу текст карт…"
+        } catch (e: Exception) {
+            resultText?.text = "Не удалось начать захват экрана: ${e.message ?: "ошибка"}"
+        }
+    }
+
+    private fun processImage(image: Image) {
+        try {
+            val bitmap = imageToBitmap(image)
+            image.close()
+            recognizer.process(InputImage.fromBitmap(bitmap, 0))
+                .addOnSuccessListener { result ->
+                    val lines = result.textBlocks.flatMap { it.lines }.map { it.text.trim() }
+                        .filter { it.length >= 3 }.distinct().take(18)
+                    if (lines.isNotEmpty()) {
+                        resultText?.post {
+                            resultText?.text = "РАСПОЗНАННЫЙ ТЕКСТ ЭКРАНА\n" + lines.joinToString("\n")
+                        }
+                    } else {
+                        resultText?.post { resultText?.text = "Экран анализируется. Текст карт пока не найден." }
+                    }
+                }
+                .addOnFailureListener { error ->
+                    resultText?.post { resultText?.text = "Ошибка распознавания: ${error.localizedMessage}" }
+                }
+                .addOnCompleteListener { bitmap.recycle(); busy.set(false) }
+        } catch (_: Exception) {
+            try { image.close() } catch (_: Exception) {}
+            busy.set(false)
+        }
+    }
+
+    private fun imageToBitmap(image: Image): Bitmap {
+        val plane = image.planes[0]
+        val buffer: ByteBuffer = plane.buffer
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        val rowPadding = rowStride - pixelStride * screenWidth
+        val paddedWidth = screenWidth + rowPadding / pixelStride
+        val padded = Bitmap.createBitmap(paddedWidth, screenHeight, Bitmap.Config.ARGB_8888)
+        padded.copyPixelsFromBuffer(buffer)
+        val cropped = Bitmap.createBitmap(padded, 0, 0, screenWidth, screenHeight)
+        padded.recycle()
+        return cropped
     }
 
     private fun showOverlay() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(16, 12, 16, 12)
-            setBackgroundColor(Color.argb(238, 28, 31, 40))
+            setPadding(14, 10, 14, 10)
+            setBackgroundColor(Color.argb(242, 25, 29, 38))
         }
         val header = TextView(this).apply {
             text = "ARENA ASSISTANT RU  ⋮"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            setPadding(0, 4, 0, 8)
+            setTextColor(Color.WHITE); textSize = 14f; setPadding(0, 4, 0, 8)
         }
         root.addView(header)
-        root.addView(TextView(this).apply {
-            text = "Плавающее окно активно.\nПомощник будет показывать разбор трёх карт после подключения распознавания."
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            setPadding(0, 4, 0, 8)
-        })
-        root.addView(Button(this).apply {
-            text = "Скрыть помощника"
-            setOnClickListener { stopSelf() }
-        })
+        resultText = TextView(this).apply {
+            text = "Ожидаю разрешение на распознавание экрана…"
+            setTextColor(Color.WHITE); textSize = 12f; setPadding(0, 4, 0, 8)
+        }
+        root.addView(resultText)
+        root.addView(Button(this).apply { text = "Остановить"; setOnClickListener { stopSelf() } })
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = 16
-            y = 180
-        }
+        ).apply { gravity = Gravity.TOP or Gravity.END; x = 16; y = 180 }
         header.setOnTouchListener(object : View.OnTouchListener {
-            private var startX = 0
-            private var startY = 0
-            private var touchX = 0f
-            private var touchY = 0f
-
-            override fun onTouch(view: View, event: MotionEvent): Boolean {
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        startX = params.x
-                        startY = params.y
-                        touchX = event.rawX
-                        touchY = event.rawY
-                        return true
-                    }
+            private var sx = 0; private var sy = 0; private var tx = 0f; private var ty = 0f
+            override fun onTouch(v: View, e: MotionEvent): Boolean {
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> { sx = params.x; sy = params.y; tx = e.rawX; ty = e.rawY; return true }
                     MotionEvent.ACTION_MOVE -> {
-                        params.x = startX - (event.rawX - touchX).toInt()
-                        params.y = startY + (event.rawY - touchY).toInt()
-                        windowManager.updateViewLayout(root, params)
-                        return true
+                        params.x = sx - (e.rawX - tx).toInt()
+                        params.y = sy + (e.rawY - ty).toInt()
+                        windowManager.updateViewLayout(root, params); return true
                     }
                 }
-                return event.action == MotionEvent.ACTION_UP
+                return e.action == MotionEvent.ACTION_UP
             }
         })
         windowManager.addView(root, params)
@@ -112,6 +188,11 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        virtualDisplay?.release()
+        imageReader?.close()
+        projection?.stop()
+        worker?.quitSafely()
+        try { recognizer.close() } catch (_: Exception) {}
         panel?.let { if (::windowManager.isInitialized) windowManager.removeView(it) }
         panel = null
         super.onDestroy()
@@ -119,5 +200,9 @@ class OverlayService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    companion object { private const val NOTIFICATION_ID = 3201 }
+    companion object {
+        const val EXTRA_RESULT_CODE = "projection_result_code"
+        const val EXTRA_RESULT_DATA = "projection_result_data"
+        private const val NOTIFICATION_ID = 3201
+    }
 }
