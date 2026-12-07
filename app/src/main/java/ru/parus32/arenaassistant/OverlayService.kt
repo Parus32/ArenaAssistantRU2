@@ -10,6 +10,8 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -48,16 +50,18 @@ class OverlayService : Service() {
             setPadding(16, 12, 16, 12)
             setBackgroundColor(Color.argb(238, 28, 31, 40))
         }
-        root.addView(TextView(this).apply {
-            text = "ARENA ASSISTANT RU"
+        val header = TextView(this).apply {
+            text = "ARENA ASSISTANT RU  ⋮"
             setTextColor(Color.WHITE)
             textSize = 14f
-        })
+            setPadding(0, 4, 0, 8)
+        }
+        root.addView(header)
         root.addView(TextView(this).apply {
-            text = "Окно поверх игры работает.\nРаспознавание карт и оценки будут подключены следующим этапом."
+            text = "Плавающее окно активно.\nПомощник будет показывать разбор трёх карт после подключения распознавания."
             setTextColor(Color.WHITE)
             textSize = 12f
-            setPadding(0, 8, 0, 8)
+            setPadding(0, 4, 0, 8)
         })
         root.addView(Button(this).apply {
             text = "Скрыть помощника"
@@ -78,6 +82,31 @@ class OverlayService : Service() {
             x = 16
             y = 180
         }
+        header.setOnTouchListener(object : View.OnTouchListener {
+            private var startX = 0
+            private var startY = 0
+            private var touchX = 0f
+            private var touchY = 0f
+
+            override fun onTouch(view: View, event: MotionEvent): Boolean {
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startX = params.x
+                        startY = params.y
+                        touchX = event.rawX
+                        touchY = event.rawY
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        params.x = startX - (event.rawX - touchX).toInt()
+                        params.y = startY + (event.rawY - touchY).toInt()
+                        windowManager.updateViewLayout(root, params)
+                        return true
+                    }
+                }
+                return event.action == MotionEvent.ACTION_UP
+            }
+        })
         windowManager.addView(root, params)
         panel = root
     }
