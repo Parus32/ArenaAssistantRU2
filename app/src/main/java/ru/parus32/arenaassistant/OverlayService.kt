@@ -179,6 +179,7 @@ class OverlayService : Service() {
             resultText?.post { resultText?.text = "Изображение экрана получено. Анализирую…" }
             val text = recognizeCardTitles(bitmap)
             if (scanSequence.get() != scanId) return
+            resultText?.post { resultText?.text = "Текст прочитан. Ищу совпадения в базе карт…" }
             val heroClass = getSharedPreferences("arena_assistant", MODE_PRIVATE).getString("hero_class", "any") ?: "any"
             val matches = cardCatalog?.findFromOcr(text, heroClass).orEmpty()
             val tracker = deckTracker
