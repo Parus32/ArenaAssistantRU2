@@ -139,7 +139,7 @@ class CardCatalog(context: Context) {
         var checked = 0
         for (candidate in candidates) {
             val candidateGrams = trigrams(candidate)
-            val shortlist = LinkedHashMap<String, Pair<RawCard, Int>>()
+            val shortlist = LinkedHashMap<String, Triple<RawCard, String, Int>>()
             val minLength = (candidate.length - 2).coerceAtLeast(5)
             val maxLength = candidate.length + 2
 
@@ -147,7 +147,7 @@ class CardCatalog(context: Context) {
             for (length in minLength..maxLength) {
                 index.byLength[length].orEmpty().asSequence()
                     .filter { it.second.first() == candidate.first() }
-                    .forEach { shortlist[it.second] = it.first to candidateGrams.intersect(trigrams(it.second)).size }
+                    .forEach { shortlist[it.second] = Triple(it.first, it.second, candidateGrams.intersect(trigrams(it.second)).size) }
             }
 
             // Fuzzy path: shared trigrams allow the first character to be misread.
@@ -155,16 +155,19 @@ class CardCatalog(context: Context) {
                 for (pair in index.byTrigram[gram].orEmpty()) {
                     if (pair.second.length !in minLength..maxLength) continue
                     val old = shortlist[pair.second]
-                    val overlap = (old?.second ?: 0) + 1
-                    shortlist[pair.second] = pair.first to overlap
+                    val overlap = (old?.third ?: 0) + 1
+                    shortlist[pair.second] = Triple(pair.first, pair.second, overlap)
                 }
             }
 
             val likelyCards = shortlist.values
-                .sortedByDescending { it.second }
+                .sortedByDescending { it.third }
                 .take(120)
-            for ((card, _) in likelyCards) {
-                val cardKey = normalize(card.name)
+            for ((card, matchedAlias, _) in likelyCards) {
+                // Compare OCR against the exact alias that entered the index.
+                // Previously English aliases shortlisted the right card but the
+                // final distance was incorrectly measured against its Russian name.
+                val cardKey = matchedAlias
                 val maxDistance = maxOf(2, (maxOf(cardKey.length, candidate.length) * 0.28).toInt())
                 val distance = boundedDistance(candidate, cardKey, maxDistance) ?: continue
                 val ratio = 1.0 - distance.toDouble() / maxOf(candidate.length, cardKey.length)
