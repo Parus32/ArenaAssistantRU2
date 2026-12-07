@@ -137,7 +137,7 @@ class CardCatalog(context: Context) {
             for (length in minLength..maxLength) {
                 index.byLength[length].orEmpty().asSequence()
                     .filter { it.second.first() == candidate.first() }
-                    .forEach { shortlist[it.second] = it to candidateGrams.intersect(trigrams(it.second)).size }
+                    .forEach { shortlist[it.second] = it.first to candidateGrams.intersect(trigrams(it.second)).size }
             }
 
             // Fuzzy path: shared trigrams allow the first character to be misread.
@@ -146,7 +146,7 @@ class CardCatalog(context: Context) {
                     if (pair.second.length !in minLength..maxLength) continue
                     val old = shortlist[pair.second]
                     val overlap = (old?.second ?: 0) + 1
-                    shortlist[pair.second] = pair to overlap
+                    shortlist[pair.second] = pair.first to overlap
                 }
             }
 
