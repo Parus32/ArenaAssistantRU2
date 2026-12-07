@@ -195,6 +195,7 @@ class OverlayService : Service() {
                     setOnClickListener {
                         val added = deckTracker?.add(card) ?: false
                         deckStatusText?.text = if (added) deckTracker?.summary() else "Колода уже 30/30"
+                        if (added) isEnabled = false
                     }
                 })
             }
