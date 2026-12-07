@@ -234,12 +234,15 @@ class OverlayService : Service() {
             }
 
             resultText?.post { resultText?.text = "Этап 3/4: читаю названия карт…" }
-            engine.setImage(scaled)
+            // Each segmentation mode must start a fresh recognition pass.
+            // Changing PSM after getUTF8Text() alone can return Tesseract's cached
+            // first result, so re-submit the image before the second pass.
             engine.setPageSegMode(11)
+            engine.setImage(scaled)
             val sparseText = engine.getUTF8Text().orEmpty()
-            // Hearthstone card titles may be arranged in three separate columns.
-            // A second segmentation pass helps OCR join title words consistently.
+
             engine.setPageSegMode(6)
+            engine.setImage(scaled)
             val blockText = engine.getUTF8Text().orEmpty()
             resultText?.post { resultText?.text = "Этап 4/4: объединяю результаты двух проходов OCR…" }
             return (sparseText + "\n" + blockText).trim()
