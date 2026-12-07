@@ -7,12 +7,31 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 
 class MainActivity : ComponentActivity() {
+    private val heroClasses = listOf(
+        "Все классы" to "any",
+        "Рыцарь смерти" to "death-knight",
+        "Охотник на демонов" to "demon-hunter",
+        "Друид" to "druid",
+        "Охотник" to "hunter",
+        "Маг" to "mage",
+        "Паладин" to "paladin",
+        "Жрец" to "priest",
+        "Разбойник" to "rogue",
+        "Шаман" to "shaman",
+        "Чернокнижник" to "warlock",
+        "Воин" to "warrior"
+    )
+
     private val capturePermission = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -30,12 +49,31 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 36, 28, 28)
+            setPadding(28, 24, 28, 20)
         }
         layout.addView(TextView(this).apply {
-            text = "Arena Assistant RU\n\n1. Разрешите показ поверх других приложений.\n2. Нажмите «Запустить распознавание».\n3. Подтвердите системный запрос записи экрана.\n\nПриложение анализирует изображение экрана локально на устройстве."
-            textSize = 17f
+            text = "Arena Assistant RU\n\nВыберите класс Арены, затем разрешите показ поверх игры и запуск распознавания. Карты распознаются локально на устройстве."
+            textSize = 16f
         })
+        layout.addView(TextView(this).apply {
+            text = "Класс вашей Арены"
+            textSize = 14f
+            setPadding(0, 12, 0, 4)
+        })
+        val spinner = Spinner(this)
+        spinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, heroClasses.map { it.first }
+        )
+        val preferences = getSharedPreferences("arena_assistant", MODE_PRIVATE)
+        val selectedKey = preferences.getString("hero_class", "any")
+        spinner.setSelection(heroClasses.indexOfFirst { it.second == selectedKey }.coerceAtLeast(0))
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                preferences.edit().putString("hero_class", heroClasses[position].second).apply()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        layout.addView(spinner)
         layout.addView(Button(this).apply {
             text = "Разрешить отображение поверх игр"
             setOnClickListener {
