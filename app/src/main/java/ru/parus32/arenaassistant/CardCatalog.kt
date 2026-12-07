@@ -22,12 +22,23 @@ data class ArenaCard(
 
 class CardCatalog(context: Context) {
     private data class RawCard(
-        val name: String, val cost: Int, val attack: Int, val health: Int,
+        val id: String, val name: String, val englishName: String, val cost: Int, val attack: Int, val health: Int,
         val type: String, val text: String, val cardClass: String,
         val race: String, val classes: Set<String>
     )
 
     private val cards: List<RawCard> = try {
+        val englishNames = runCatching {
+            val enArray = JSONArray(context.assets.open("cards.collectible.en.json").bufferedReader().use { it.readText() })
+            buildMap {
+                for (i in 0 until enArray.length()) {
+                    val entry = enArray.optJSONObject(i) ?: continue
+                    val id = entry.optString("id")
+                    val name = entry.optString("name").trim()
+                    if (id.isNotBlank() && name.isNotBlank()) put(id, name)
+                }
+            }
+        }.getOrDefault(emptyMap())
         val json = context.assets.open("cards.collectible.json").bufferedReader().use { it.readText() }
         val array = JSONArray(json)
         buildList {
@@ -41,8 +52,9 @@ class CardCatalog(context: Context) {
                         for (j in 0 until classArray.length()) add(classArray.optString(j))
                     }
                 }
+                val id = item.optString("id")
                 add(RawCard(
-                    name, item.optInt("cost"), item.optInt("attack"), item.optInt("health"),
+                    id, name, englishNames[id].orEmpty(), item.optInt("cost"), item.optInt("attack"), item.optInt("health"),
                     item.optString("type"), item.optString("text"), item.optString("cardClass"),
                     item.optString("race"), cardClasses
                 ))
@@ -85,8 +97,8 @@ class CardCatalog(context: Context) {
             eligibleIndexCache.getOrPut(heroClassKey) {
                 val eligible = cards.asSequence()
                     .filter { isAvailableForClass(it, heroClassKey) }
-                    .map { it to normalize(it.name) }
-                    .filter { (_, key) -> key.length in 5..32 && key.isNotEmpty() }
+                    .flatMap { card -> listOf(card.name, card.englishName).filter { it.isNotBlank() }.distinct().map { card to normalize(it) } }
+                    .filter { (_, key) -> key.length in 5..40 && key.isNotEmpty() }
                     .toList()
                 val grams = HashMap<String, MutableList<Pair<RawCard, String>>>()
                 eligible.forEach { pair ->
