@@ -163,7 +163,7 @@ class OverlayService : Service() {
                         val bonus = tracker?.synergyBonus(it) ?: 0
                         "${it.name} — ${it.score} ${if (bonus > 0) "(+$bonus колода)" else if (bonus < 0) "($bonus колода)" else ""}"
                     } +
-                    "\n\nНажми «В колоду» после выбора карты. Поправка учитывает кривую и племена приблизительно."
+                    "\n\nНажми «Запомнить выбор» после выбора карты. Поправка учитывает кривую и племена приблизительно."
             } else if (normalized.isNotBlank()) {
                 "Текст найден, но названия карт не совпали с текущим списком Арены.\n" + normalized.take(220)
             } else "Ищу названия карт на экране…"
@@ -190,7 +190,7 @@ class OverlayService : Service() {
             container.removeAllViews()
             matches.forEach { card ->
                 container.addView(Button(this).apply {
-                    text = "В колоду: ${card.name}"
+                    text = "Запомнить выбор: ${card.name}"
                     textSize = 10f
                     setOnClickListener {
                         val added = deckTracker?.add(card) ?: false
