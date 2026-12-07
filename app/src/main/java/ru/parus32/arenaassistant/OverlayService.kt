@@ -253,6 +253,7 @@ class OverlayService : Service() {
             setOnClickListener {
                 deckTracker?.clear()
                 deckStatusText?.text = deckTracker?.summary() ?: "Колода: 0/30"
+                lastChoiceKey = ""
                 lastText = ""
             }
         })
