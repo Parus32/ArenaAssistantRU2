@@ -197,29 +197,28 @@ class OverlayService : Service() {
     private fun recognizeCardTitles(source: Bitmap, api: TessBaseAPI): String {
         val recognized = StringBuilder()
 
-        // Keep one full-frame sparse-text pass for unusual layouts.
-        api.setImage(source)
-        api.setPageSegMode(11)
-        recognized.append(api.getUTF8Text().orEmpty()).append("\n")
-
-        // Hearthstone Arena presents three large cards side by side. Overlapping
-        // vertical crops make each title much larger relative to the OCR canvas.
+        // Process three card areas separately. Avoid full-screen OCR and repeated
+        // multi-mode passes: those made Tesseract spend too long on huge images.
         val cropWidth = (source.width * 0.46f).toInt().coerceIn(1, source.width)
         val starts = listOf(0, (source.width - cropWidth) / 2, source.width - cropWidth).distinct()
 
-        for (left in starts) {
+        starts.forEachIndexed { index, left ->
+            resultText?.post { resultText?.text = "Читаю карту ${index + 1} из ${starts.size}…" }
             var crop: Bitmap? = null
-            var enhanced: Bitmap? = null
+            var scaled: Bitmap? = null
             try {
                 crop = Bitmap.createBitmap(source, left, 0, cropWidth, source.height)
-                enhanced = enhanceForOcr(crop)
-                for (mode in listOf(11, 6, 7)) {
-                    api.setImage(enhanced)
-                    api.setPageSegMode(mode)
-                    recognized.append(api.getUTF8Text().orEmpty()).append("\n")
-                }
+                // Cap OCR input size to keep processing time and memory predictable.
+                val scale = minOf(1.0f, 1400f / maxOf(crop.width, crop.height))
+                val targetWidth = (crop.width * scale).toInt().coerceAtLeast(1)
+                val targetHeight = (crop.height * scale).toInt().coerceAtLeast(1)
+                scaled = if (targetWidth != crop.width || targetHeight != crop.height)
+                    Bitmap.createScaledBitmap(crop, targetWidth, targetHeight, true) else crop
+                api.setPageSegMode(11)
+                api.setImage(scaled)
+                recognized.append(api.getUTF8Text().orEmpty()).append("\n")
             } finally {
-                enhanced?.recycle()
+                if (scaled !== crop) scaled?.recycle()
                 crop?.recycle()
             }
         }
