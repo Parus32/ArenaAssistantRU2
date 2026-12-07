@@ -63,6 +63,7 @@ class DeckTracker(context: Context) {
 
         val sameCost = deck.count { it.cost == card.cost }
         bonus += when (card.cost) {
+            0 -> 0
             1 -> if (sameCost < 2) 1 else if (sameCost >= 7) -2 else 0
             2 -> if (sameCost < 4) 3 else if (sameCost >= 7) -2 else 0
             3 -> if (sameCost < 3) 2 else if (sameCost >= 7) -2 else 0
