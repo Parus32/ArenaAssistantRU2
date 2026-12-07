@@ -149,12 +149,26 @@ class OverlayService : Service() {
             bitmap = imageToBitmap(image)
             image.close()
             val api = tess ?: throw IllegalStateException("OCR не инициализирован")
-            api.setImage(bitmap)
-            api.setPageSegMode(11)
-            val sparseText = api.getUTF8Text().orEmpty()
-            api.setPageSegMode(3)
-            val automaticText = api.getUTF8Text().orEmpty()
-            val text = sparseText + "\n" + automaticText
+            // Upscale and increase contrast: Hearthstone card-title lettering is small
+            // and decorative, so raw full-screen OCR often misses it.
+            val enhanced = enhanceForOcr(bitmap)
+            val recognized = StringBuilder()
+            try {
+                for (mode in listOf(11, 6, 3)) {
+                    api.setImage(enhanced)
+                    api.setPageSegMode(mode)
+                    recognized.append(api.getUTF8Text().orEmpty()).append("\n")
+                }
+                // A second pass on the unmodified frame helps with gold lettering.
+                for (mode in listOf(11, 6)) {
+                    api.setImage(bitmap)
+                    api.setPageSegMode(mode)
+                    recognized.append(api.getUTF8Text().orEmpty()).append("\n")
+                }
+            } finally {
+                enhanced.recycle()
+            }
+            val text = recognized.toString()
             val heroClass = getSharedPreferences("arena_assistant", MODE_PRIVATE).getString("hero_class", "any") ?: "any"
             val matches = cardCatalog?.findFromOcr(text, heroClass).orEmpty()
             val tracker = deckTracker
@@ -181,6 +195,28 @@ class OverlayService : Service() {
             bitmap?.recycle()
             busy.set(false)
         }
+    }
+
+
+    private fun enhanceForOcr(source: Bitmap): Bitmap {
+        val width = (source.width * 1.5f).toInt().coerceAtLeast(1)
+        val height = (source.height * 1.5f).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(source, width, height, true)
+        val pixels = IntArray(width * height)
+        scaled.getPixels(pixels, 0, width, 0, 0, width, height)
+        for (i in pixels.indices) {
+            val color = pixels[i]
+            val r = Color.red(color)
+            val g = Color.green(color)
+            val b = Color.blue(color)
+            val gray = (0.299 * r + 0.587 * g + 0.114 * b).toInt()
+            val contrast = ((gray - 128) * 1.65 + 128).toInt().coerceIn(0, 255)
+            pixels[i] = Color.rgb(contrast, contrast, contrast)
+        }
+        val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        output.setPixels(pixels, 0, width, 0, 0, width, height)
+        scaled.recycle()
+        return output
     }
 
     private fun updateChoiceButtons(matches: List<ArenaCard>) {
