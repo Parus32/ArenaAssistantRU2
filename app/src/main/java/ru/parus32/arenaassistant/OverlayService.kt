@@ -218,10 +218,10 @@ class OverlayService : Service() {
         var api: TessBaseAPI? = null
         try {
             resultText?.post { resultText?.text = "Этап 1/4: готовлю область с картами…" }
-            val top = (source.height * 0.22f).toInt().coerceIn(0, source.height - 1)
-            val bottom = (source.height * 0.62f).toInt().coerceIn(top + 1, source.height)
+            val top = (source.height * 0.10f).toInt().coerceIn(0, source.height - 1)
+            val bottom = (source.height * 0.90f).toInt().coerceIn(top + 1, source.height)
             crop = Bitmap.createBitmap(source, 0, top, source.width, bottom - top)
-            val scale = minOf(1.25f, 1600f / crop.width, 1000f / crop.height)
+            val scale = minOf(1.5f, 1900f / crop.width, 1400f / crop.height)
             val targetWidth = (crop.width * scale).toInt().coerceAtLeast(1)
             val targetHeight = (crop.height * scale).toInt().coerceAtLeast(1)
             scaled = Bitmap.createScaledBitmap(crop, targetWidth, targetHeight, true)
@@ -234,11 +234,15 @@ class OverlayService : Service() {
             }
 
             resultText?.post { resultText?.text = "Этап 3/4: читаю названия карт…" }
-            engine.setPageSegMode(11)
             engine.setImage(scaled)
-            val recognized = engine.getUTF8Text().orEmpty()
-            resultText?.post { resultText?.text = "Этап 4/4: обработка результата…" }
-            return recognized
+            engine.setPageSegMode(11)
+            val sparseText = engine.getUTF8Text().orEmpty()
+            // Hearthstone card titles may be arranged in three separate columns.
+            // A second segmentation pass helps OCR join title words consistently.
+            engine.setPageSegMode(6)
+            val blockText = engine.getUTF8Text().orEmpty()
+            resultText?.post { resultText?.text = "Этап 4/4: объединяю результаты двух проходов OCR…" }
+            return (sparseText + "\n" + blockText).trim()
         } finally {
             try { api?.recycle() } catch (_: Exception) {}
             scaled?.recycle()
