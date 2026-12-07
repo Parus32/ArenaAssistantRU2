@@ -45,6 +45,7 @@ class OverlayService : Service() {
     private var screenHeight = 0
     private var density = 1
     private var lastText = ""
+    private var cardCatalog: CardCatalog? = null
     private var lastScanAt = 0L
 
     override fun onCreate() {
@@ -104,6 +105,7 @@ class OverlayService : Service() {
 
     private fun startCapture(code: Int, data: Intent) {
         try {
+            cardCatalog = CardCatalog(this)
             val metrics = resources.displayMetrics
             screenWidth = metrics.widthPixels
             screenHeight = metrics.heightPixels
