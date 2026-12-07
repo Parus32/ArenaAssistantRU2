@@ -70,9 +70,17 @@ class CardCatalog(context: Context) {
         }
     } catch (_: Exception) { emptyMap() }
 
-    private val eligibleIndexCache = HashMap<String, Map<Int, Map<Char, List<Pair<RawCard, String>>>>>()
+    private data class SearchIndex(
+        val byLength: Map<Int, List<Pair<RawCard, String>>>,
+        val byTrigram: Map<String, List<Pair<RawCard, String>>>
+    )
 
-    private fun eligibleIndex(heroClassKey: String): Map<Int, Map<Char, List<Pair<RawCard, String>>>> =
+    private val eligibleIndexCache = HashMap<String, SearchIndex>()
+
+    private fun trigrams(value: String): Set<String> =
+        if (value.length < 3) setOf(value) else value.windowed(3).toSet()
+
+    private fun eligibleIndex(heroClassKey: String): SearchIndex =
         synchronized(eligibleIndexCache) {
             eligibleIndexCache.getOrPut(heroClassKey) {
                 val ratedNames = if (ratings.isEmpty()) emptySet() else if (heroClassKey == "any") {
@@ -80,12 +88,16 @@ class CardCatalog(context: Context) {
                 } else {
                     (ratings[heroClassKey].orEmpty().keys + ratings["any"].orEmpty().keys).toSet()
                 }
-                cards.asSequence()
+                val eligible = cards.asSequence()
                     .filter { isAvailableForClass(it, heroClassKey) }
                     .map { it to normalize(it.name) }
                     .filter { (_, key) -> key.length in 5..32 && key.isNotEmpty() && (ratings.isEmpty() || key in ratedNames) }
-                    .groupBy { it.second.length }
-                    .mapValues { (_, byLength) -> byLength.groupBy { it.second.first() } }
+                    .toList()
+                val grams = HashMap<String, MutableList<Pair<RawCard, String>>>()
+                eligible.forEach { pair ->
+                    trigrams(pair.second).forEach { gram -> grams.getOrPut(gram) { ArrayList() }.add(pair) }
+                }
+                SearchIndex(eligible.groupBy { it.second.length }, grams)
             }
         }
 
@@ -111,23 +123,46 @@ class CardCatalog(context: Context) {
         }
         if (candidates.isEmpty()) return emptyList()
 
-        // This index is built once per selected class and reused on every scan.
+        // Cached trigram index tolerates OCR errors in the first character while
+        // keeping the number of expensive edit-distance comparisons bounded.
         val index = eligibleIndex(heroClassKey)
         val found = LinkedHashMap<String, Pair<RawCard, Double>>()
         for (candidate in candidates) {
+            val candidateGrams = trigrams(candidate)
+            val shortlist = LinkedHashMap<String, Pair<RawCard, Int>>()
             val minLength = (candidate.length - 2).coerceAtLeast(5)
             val maxLength = candidate.length + 2
-            val first = candidate.first()
+
+            // Fast path: same initial character, including cards with no shared trigram.
             for (length in minLength..maxLength) {
-                val likelyCards = index[length]?.get(first).orEmpty()
-                for ((card, cardKey) in likelyCards) {
-                    val maxDistance = if (cardKey.length < 8) 0 else
-                        (maxOf(cardKey.length, candidate.length) * 0.12).toInt().coerceAtLeast(1)
-                    val distance = boundedDistance(candidate, cardKey, maxDistance) ?: continue
-                    val ratio = 1.0 - distance.toDouble() / maxOf(candidate.length, cardKey.length)
-                    val old = found[card.name]
-                    if (old == null || ratio > old.second) found[card.name] = card to ratio
+                index.byLength[length].orEmpty().asSequence()
+                    .filter { it.second.first() == candidate.first() }
+                    .forEach { shortlist[it.second] = it to candidateGrams.intersect(trigrams(it.second)).size }
+            }
+
+            // Fuzzy path: shared trigrams allow the first character to be misread.
+            for (gram in candidateGrams) {
+                for (pair in index.byTrigram[gram].orEmpty()) {
+                    if (pair.second.length !in minLength..maxLength) continue
+                    val old = shortlist[pair.second]
+                    val overlap = (old?.second ?: 0) + 1
+                    shortlist[pair.second] = pair to overlap
                 }
+            }
+
+            val likelyCards = shortlist.values
+                .sortedByDescending { it.second }
+                .take(80)
+            for ((card, _) in likelyCards) {
+                val cardKey = normalize(card.name)
+                val maxDistance = when {
+                    cardKey.length <= 7 -> 1
+                    else -> (maxOf(cardKey.length, candidate.length) * 0.18).toInt().coerceAtLeast(1)
+                }
+                val distance = boundedDistance(candidate, cardKey, maxDistance) ?: continue
+                val ratio = 1.0 - distance.toDouble() / maxOf(candidate.length, cardKey.length)
+                val old = found[card.name]
+                if (old == null || ratio > old.second) found[card.name] = card to ratio
             }
         }
 
