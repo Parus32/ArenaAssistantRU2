@@ -16,7 +16,7 @@ class MainActivity : ComponentActivity() {
     private val capturePermission = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == RESULT_OK && result.data != null) {
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             val service = Intent(this, OverlayService::class.java).apply {
                 putExtra(OverlayService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(OverlayService.EXTRA_RESULT_DATA, result.data)
