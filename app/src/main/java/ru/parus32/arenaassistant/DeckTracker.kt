@@ -39,6 +39,14 @@ class DeckTracker(context: Context) {
         return true
     }
 
+    fun removeLast(): Boolean {
+        val current = cards().toMutableList()
+        if (current.isEmpty()) return false
+        current.removeAt(current.lastIndex)
+        save(current)
+        return true
+    }
+
     fun clear() {
         preferences.edit().putString("cards", "[]").apply()
     }
