@@ -15,6 +15,7 @@ data class ArenaCard(
     val type: String,
     val text: String,
     val cardClass: String,
+    val race: String,
     val score: Int,
     val scoreSource: String
 )
@@ -23,7 +24,7 @@ class CardCatalog(context: Context) {
     private data class RawCard(
         val name: String, val cost: Int, val attack: Int, val health: Int,
         val type: String, val text: String, val cardClass: String,
-        val classes: Set<String>
+        val race: String, val classes: Set<String>
     )
 
     private val cards: List<RawCard> = try {
@@ -43,7 +44,7 @@ class CardCatalog(context: Context) {
                 add(RawCard(
                     name, item.optInt("cost"), item.optInt("attack"), item.optInt("health"),
                     item.optString("type"), item.optString("text"), item.optString("cardClass"),
-                    cardClasses
+                    item.optString("race"), cardClasses
                 ))
             }
         }
@@ -98,7 +99,7 @@ class CardCatalog(context: Context) {
             val tierScore = arenaScore(normalize(card.name), heroClassKey)
             ArenaCard(
                 card.name, card.cost, card.attack, card.health, card.type, card.text,
-                card.cardClass,
+                card.cardClass, card.race,
                 (tierScore ?: estimate(card).toDouble()).roundToInt(),
                 if (tierScore != null) "HearthArena" else "ориентировочная оценка"
             )
