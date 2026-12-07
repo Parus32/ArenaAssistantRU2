@@ -24,6 +24,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Download Russian and English OCR data
+        run: |
+          mkdir -p app/src/main/assets/tessdata
+          curl -L --fail -o app/src/main/assets/tessdata/rus.traineddata https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/rus.traineddata
+          curl -L --fail -o app/src/main/assets/tessdata/eng.traineddata https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
       - name: Upload APK
