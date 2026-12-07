@@ -240,6 +240,15 @@ class OverlayService : Service() {
         choiceButtons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(choiceButtons)
         root.addView(Button(this).apply {
+            text = "Отменить последний выбор"
+            setOnClickListener {
+                deckTracker?.removeLast()
+                deckStatusText?.text = deckTracker?.summary() ?: "Колода: 0/30"
+                lastChoiceKey = ""
+                lastText = ""
+            }
+        })
+        root.addView(Button(this).apply {
             text = "Новая колода"
             setOnClickListener {
                 deckTracker?.clear()
