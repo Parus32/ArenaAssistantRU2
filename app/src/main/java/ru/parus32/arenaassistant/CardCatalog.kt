@@ -102,7 +102,11 @@ class CardCatalog(context: Context) {
 
     private fun isAvailableForClass(card: RawCard, heroClassKey: String): Boolean {
         if (heroClassKey == "any") return true
-        val selected = heroClassKey.uppercase(Locale.ROOT).replace("-", "_")
+        val selected = when (heroClassKey) {
+            "death-knight" -> "DEATHKNIGHT"
+            "demon-hunter" -> "DEMONHUNTER"
+            else -> heroClassKey.uppercase(Locale.ROOT)
+        }
         return card.cardClass == "NEUTRAL" || card.cardClass == selected || selected in card.classes
     }
 
