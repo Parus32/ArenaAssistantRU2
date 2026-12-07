@@ -197,26 +197,38 @@ class OverlayService : Service() {
     private fun recognizeCardTitles(source: Bitmap, api: TessBaseAPI): String {
         val recognized = StringBuilder()
 
-        // Process three card areas separately. Avoid full-screen OCR and repeated
-        // multi-mode passes: those made Tesseract spend too long on huge images.
-        val cropWidth = (source.width * 0.46f).toInt().coerceIn(1, source.width)
-        val starts = listOf(0, (source.width - cropWidth) / 2, source.width - cropWidth).distinct()
+        // Arena choices are three side-by-side cards. Read only the title band
+        // of each card instead of scanning the full screen three times.
+        val bandTop = (source.height * 0.18f).toInt().coerceIn(0, source.height - 1)
+        val bandBottom = (source.height * 0.62f).toInt().coerceIn(bandTop + 1, source.height)
+        val bandHeight = bandBottom - bandTop
+        val third = source.width / 3
+        val overlap = (source.width * 0.035f).toInt()
+        val starts = listOf(
+            0,
+            (third - overlap).coerceAtLeast(0),
+            (third * 2 - overlap).coerceAtLeast(0)
+        )
 
         starts.forEachIndexed { index, left ->
-            resultText?.post { resultText?.text = "Читаю карту ${index + 1} из ${starts.size}…" }
+            resultText?.post { resultText?.text = "Читаю название карты ${index + 1} из 3…" }
             var crop: Bitmap? = null
             var scaled: Bitmap? = null
             try {
-                crop = Bitmap.createBitmap(source, left, 0, cropWidth, source.height)
-                // Cap OCR input size to keep processing time and memory predictable.
-                val scale = minOf(1.0f, 1400f / maxOf(crop.width, crop.height))
+                val right = if (index == 2) source.width else (left + third + overlap * 2).coerceAtMost(source.width)
+                val width = (right - left).coerceAtLeast(1)
+                crop = Bitmap.createBitmap(source, left, bandTop, width, bandHeight)
+                val scale = minOf(1.0f, 900f / maxOf(crop.width, crop.height))
                 val targetWidth = (crop.width * scale).toInt().coerceAtLeast(1)
                 val targetHeight = (crop.height * scale).toInt().coerceAtLeast(1)
                 scaled = if (targetWidth != crop.width || targetHeight != crop.height)
                     Bitmap.createScaledBitmap(crop, targetWidth, targetHeight, true) else crop
+
+                api.clear()
                 api.setPageSegMode(11)
                 api.setImage(scaled)
                 recognized.append(api.getUTF8Text().orEmpty()).append("\n")
+                api.clear()
             } finally {
                 if (scaled !== crop) scaled?.recycle()
                 crop?.recycle()
