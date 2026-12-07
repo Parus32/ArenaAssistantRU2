@@ -226,10 +226,10 @@ class OverlayService : Service() {
             val targetHeight = (crop.height * scale).toInt().coerceAtLeast(1)
             scaled = Bitmap.createScaledBitmap(crop, targetWidth, targetHeight, true)
 
-            resultText?.post { resultText?.text = "Этап 2/4: запускаю русский OCR…" }
+            resultText?.post { resultText?.text = "Этап 2/4: запускаю русский и английский OCR…" }
             val engine = TessBaseAPI()
             api = engine
-            if (!engine.init(base.absolutePath, "rus")) {
+            if (!engine.init(base.absolutePath, "rus+eng")) {
                 throw IllegalStateException("Не удалось запустить русский OCR")
             }
 
