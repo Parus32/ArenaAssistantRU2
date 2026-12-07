@@ -284,10 +284,12 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        projection?.stop()
         virtualDisplay?.release()
         imageReader?.close()
-        projection?.stop()
-        worker?.quitSafely()
+        val thread = worker
+        thread?.quitSafely()
+        try { thread?.join(2000) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         tess?.recycle()
         panel?.let { if (::windowManager.isInitialized) windowManager.removeView(it) }
         panel = null
