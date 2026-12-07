@@ -190,8 +190,11 @@ class OverlayService : Service() {
             container.removeAllViews()
             matches.forEach { card ->
                 container.addView(Button(this).apply {
-                    text = "Запомнить выбор: ${card.name}"
-                    textSize = 10f
+                    text = "Выбрал: ${card.name}"
+                    textSize = 9f
+                    maxLines = 2
+                    setPadding(3, 3, 3, 3)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     setOnClickListener {
                         val added = deckTracker?.add(card) ?: false
                         deckStatusText?.text = if (added) deckTracker?.summary() else "Колода уже 30/30"
@@ -237,10 +240,13 @@ class OverlayService : Service() {
             setTextColor(Color.LTGRAY); textSize = 10f; setPadding(0, 4, 0, 6)
         }
         root.addView(deckStatusText)
-        choiceButtons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        choiceButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         root.addView(choiceButtons)
-        root.addView(Button(this).apply {
-            text = "Отменить последний выбор"
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        controls.addView(Button(this).apply {
+            text = "Назад"
+            textSize = 10f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 deckTracker?.removeLast()
                 deckStatusText?.text = deckTracker?.summary() ?: "Колода: 0/30"
@@ -248,8 +254,10 @@ class OverlayService : Service() {
                 lastText = ""
             }
         })
-        root.addView(Button(this).apply {
-            text = "Новая колода"
+        controls.addView(Button(this).apply {
+            text = "Новая"
+            textSize = 10f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 deckTracker?.clear()
                 deckStatusText?.text = deckTracker?.summary() ?: "Колода: 0/30"
@@ -257,7 +265,13 @@ class OverlayService : Service() {
                 lastText = ""
             }
         })
-        root.addView(Button(this).apply { text = "Остановить"; setOnClickListener { stopSelf() } })
+        controls.addView(Button(this).apply {
+            text = "Стоп"
+            textSize = 10f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { stopSelf() }
+        })
+        root.addView(controls)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
