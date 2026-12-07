@@ -29,6 +29,7 @@ jobs:
           mkdir -p app/src/main/assets/tessdata
           curl -L --fail -o app/src/main/assets/tessdata/rus.traineddata https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/rus.traineddata
           curl -L --fail -o app/src/main/assets/tessdata/eng.traineddata https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata
+          curl -L --fail -o app/src/main/assets/cards.collectible.json https://api.hearthstonejson.com/v1/latest/ruRU/cards.collectible.json
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
       - name: Upload APK
