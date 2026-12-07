@@ -77,7 +77,9 @@ class CardCatalog(context: Context) {
             var bestRatio = 0.0
             for (card in cards) {
                 if (!isAvailableForClass(card, heroClassKey)) continue
-                val candidate = normalize(card.name)
+                val cardKey = normalize(card.name)
+                if (ratings.isNotEmpty() && !hasArenaRating(cardKey, heroClassKey)) continue
+                val candidate = cardKey
                 if (candidate.isBlank()) continue
                 val ratio = similarity(line, candidate)
                 if (ratio > bestRatio) { bestRatio = ratio; best = card }
@@ -89,8 +91,7 @@ class CardCatalog(context: Context) {
             }
         }
         return found.values.map { (card, _) ->
-            val tierScore = ratings[heroClassKey]?.get(normalize(card.name))
-                ?: ratings["any"]?.get(normalize(card.name))
+            val tierScore = arenaScore(normalize(card.name), heroClassKey)
             ArenaCard(
                 card.name, card.cost, card.attack, card.health, card.type, card.text,
                 card.cardClass,
@@ -99,6 +100,14 @@ class CardCatalog(context: Context) {
             )
         }.sortedByDescending { it.score }.take(3)
     }
+
+    private fun hasArenaRating(cardKey: String, heroClassKey: String): Boolean =
+        if (heroClassKey == "any") ratings.values.any { it.containsKey(cardKey) }
+        else ratings[heroClassKey]?.containsKey(cardKey) == true || ratings["any"]?.containsKey(cardKey) == true
+
+    private fun arenaScore(cardKey: String, heroClassKey: String): Double? =
+        if (heroClassKey == "any") ratings.values.mapNotNull { it[cardKey] }.maxOrNull()
+        else ratings[heroClassKey]?.get(cardKey) ?: ratings["any"]?.get(cardKey)
 
     private fun isAvailableForClass(card: RawCard, heroClassKey: String): Boolean {
         if (heroClassKey == "any") return true
