@@ -222,6 +222,7 @@ class OverlayService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            minimumWidth = (resources.displayMetrics.density * 280).toInt()
             setPadding(14, 10, 14, 10)
             setBackgroundColor(Color.argb(242, 25, 29, 38))
         }
@@ -240,9 +241,15 @@ class OverlayService : Service() {
             setTextColor(Color.LTGRAY); textSize = 10f; setPadding(0, 4, 0, 6)
         }
         root.addView(deckStatusText)
-        choiceButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        choiceButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
         root.addView(choiceButtons)
-        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val controls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
         controls.addView(Button(this).apply {
             text = "Назад"
             textSize = 10f
