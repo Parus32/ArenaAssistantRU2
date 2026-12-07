@@ -190,7 +190,7 @@ class OverlayService : Service() {
             container.removeAllViews()
             matches.forEach { card ->
                 container.addView(Button(this).apply {
-                    text = "Выбрал: ${card.name}"
+                    text = "Беру: ${card.name}"
                     textSize = 9f
                     maxLines = 2
                     setPadding(3, 3, 3, 3)
