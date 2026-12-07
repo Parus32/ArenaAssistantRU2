@@ -2,8 +2,10 @@ package ru.parus32.arenaassistant
 
 import android.content.Context
 import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 data class ArenaCard(
     val name: String,
@@ -13,13 +15,15 @@ data class ArenaCard(
     val type: String,
     val text: String,
     val cardClass: String,
-    val score: Int
+    val score: Int,
+    val scoreSource: String
 )
 
 class CardCatalog(context: Context) {
     private data class RawCard(
         val name: String, val cost: Int, val attack: Int, val health: Int,
-        val type: String, val text: String, val cardClass: String
+        val type: String, val text: String, val cardClass: String,
+        val classes: Set<String>
     )
 
     private val cards: List<RawCard> = try {
@@ -30,21 +34,49 @@ class CardCatalog(context: Context) {
                 val item = array.optJSONObject(i) ?: continue
                 val name = item.optString("name").trim()
                 if (name.isBlank()) continue
+                val classArray = item.optJSONArray("classes")
+                val cardClasses = buildSet {
+                    if (classArray != null) {
+                        for (j in 0 until classArray.length()) add(classArray.optString(j))
+                    }
+                }
                 add(RawCard(
                     name, item.optInt("cost"), item.optInt("attack"), item.optInt("health"),
-                    item.optString("type"), item.optString("text"), item.optString("cardClass")
+                    item.optString("type"), item.optString("text"), item.optString("cardClass"),
+                    cardClasses
                 ))
             }
         }
     } catch (_: Exception) { emptyList() }
 
-    fun findFromOcr(ocrText: String): List<ArenaCard> {
+    private val ratings: Map<String, Map<String, Double>> = try {
+        val json = context.assets.open("arena_ratings.json").bufferedReader().use { it.readText() }
+        val root = JSONObject(json)
+        buildMap {
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val classKey = keys.next()
+                val values = root.optJSONObject(classKey) ?: continue
+                val table = buildMap {
+                    val cardNames = values.keys()
+                    while (cardNames.hasNext()) {
+                        val name = cardNames.next()
+                        put(normalize(name), values.optDouble(name))
+                    }
+                }
+                put(classKey, table)
+            }
+        }
+    } catch (_: Exception) { emptyMap() }
+
+    fun findFromOcr(ocrText: String, heroClassKey: String = "any"): List<ArenaCard> {
         val lines = ocrText.lines().map(::normalize).filter { it.length >= 5 }.distinct()
         val found = LinkedHashMap<String, Pair<RawCard, Double>>()
         for (line in lines) {
             var best: RawCard? = null
             var bestRatio = 0.0
             for (card in cards) {
+                if (!isAvailableForClass(card, heroClassKey)) continue
                 val candidate = normalize(card.name)
                 if (candidate.isBlank()) continue
                 val ratio = similarity(line, candidate)
@@ -57,9 +89,21 @@ class CardCatalog(context: Context) {
             }
         }
         return found.values.map { (card, _) ->
-            ArenaCard(card.name, card.cost, card.attack, card.health, card.type, card.text,
-                card.cardClass, estimate(card))
+            val tierScore = ratings[heroClassKey]?.get(normalize(card.name))
+                ?: ratings["any"]?.get(normalize(card.name))
+            ArenaCard(
+                card.name, card.cost, card.attack, card.health, card.type, card.text,
+                card.cardClass,
+                (tierScore ?: estimate(card).toDouble()).roundToInt(),
+                if (tierScore != null) "HearthArena" else "ориентировочная оценка"
+            )
         }.sortedByDescending { it.score }.take(3)
+    }
+
+    private fun isAvailableForClass(card: RawCard, heroClassKey: String): Boolean {
+        if (heroClassKey == "any") return true
+        val selected = heroClassKey.uppercase(Locale.ROOT).replace("-", "_")
+        return card.cardClass == "NEUTRAL" || card.cardClass == selected || selected in card.classes
     }
 
     private fun estimate(card: RawCard): Int {
