@@ -30,11 +30,11 @@ jobs:
           curl -L --fail -o app/src/main/assets/tessdata/rus.traineddata https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/rus.traineddata
           curl -L --fail -o app/src/main/assets/tessdata/eng.traineddata https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata
           curl -L --fail -o app/src/main/assets/cards.collectible.json https://api.hearthstonejson.com/v1/latest/ruRU/cards.collectible.json
-      - name: Inspect public Arena rating page structure
+      - name: Download current Arena ratings
         run: |
           python -m pip install --quiet beautifulsoup4
           curl -L --fail -A "Mozilla/5.0" -o /tmp/heartharena.html https://www.heartharena.com/ru/tierlist
-          python tools/inspect_tierlist.py
+          python tools/build_arena_ratings.py /tmp/heartharena.html app/src/main/assets/arena_ratings.json
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
       - name: Upload APK
