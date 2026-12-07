@@ -23,12 +23,12 @@ for tier_box in soup.select("li.tier"):
     class_scores = ratings.setdefault(slug, {})
     for entry in tier_box.select("ol li"):
         raw = entry.get_text(" ", strip=True)
-        match = re.search(r"(\\d{1,3}(?:\\.\\d+)?)\\s*(?:[↑↓])?$", raw)
+        match = re.search(r"(\d{1,3}(?:\.\d+)?)\s*(?:[↑↓])?$", raw)
         if not match:
             continue
         name = raw[:match.start()].strip()
-        name = re.sub(r"\\s+(?:Новый|New)$", "", name, flags=re.IGNORECASE).strip()
-        name = name.replace("\\xa0", " ").strip()
+        name = re.sub(r"\s+(?:Новый|New)$", "", name, flags=re.IGNORECASE).strip()
+        name = name.replace("\xa0", " ").strip()
         if name:
             class_scores[name] = float(match.group(1))
 
