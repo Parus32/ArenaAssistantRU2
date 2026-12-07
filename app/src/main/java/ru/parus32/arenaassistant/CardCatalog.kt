@@ -71,36 +71,35 @@ class CardCatalog(context: Context) {
     } catch (_: Exception) { emptyMap() }
 
     fun findFromOcr(ocrText: String, heroClassKey: String = "any"): List<ArenaCard> {
-        val rawLines = ocrText.lines().map(::normalize).filter { it.length >= 3 }
-        val variants = LinkedHashSet<String>()
+        // OCR often returns the whole card body on one line. Compare card names
+        // only with short windows of similar length, never with an entire paragraph.
+        val rawLines = ocrText.lines().map(::normalize).filter { it.length >= 4 }
+        val candidates = LinkedHashSet<String>()
         rawLines.forEachIndexed { index, line ->
-            variants.add(line)
-            if (index + 1 < rawLines.size) variants.add(line + rawLines[index + 1])
-            if (index + 2 < rawLines.size) variants.add(line + rawLines[index + 1] + rawLines[index + 2])
+            candidates.add(line)
+            if (index + 1 < rawLines.size) candidates.add(line + rawLines[index + 1])
+            if (index + 2 < rawLines.size) candidates.add(line + rawLines[index + 1] + rawLines[index + 2])
         }
+
         val found = LinkedHashMap<String, Pair<RawCard, Double>>()
-        for (line in variants) {
-            var best: RawCard? = null
+        for (card in cards) {
+            if (!isAvailableForClass(card, heroClassKey)) continue
+            val cardKey = normalize(card.name)
+            if (cardKey.length < 5) continue
+            if (ratings.isNotEmpty() && !hasArenaRating(cardKey, heroClassKey)) continue
+
             var bestRatio = 0.0
-            for (card in cards) {
-                if (!isAvailableForClass(card, heroClassKey)) continue
-                val cardKey = normalize(card.name)
-                if (ratings.isNotEmpty() && !hasArenaRating(cardKey, heroClassKey)) continue
-                if (cardKey.isBlank()) continue
-                val ratio = when {
-                    line.contains(cardKey) -> 0.99
-                    cardKey.contains(line) && line.length >= cardKey.length * 0.68 -> 0.88
-                    else -> similarity(line, cardKey)
-                }
-                if (ratio > bestRatio) { bestRatio = ratio; best = card }
-                if (ratio >= 0.99) break
+            for (candidate in candidates) {
+                val ratio = nameMatchScore(candidate, cardKey)
+                if (ratio > bestRatio) bestRatio = ratio
+                if (bestRatio >= 0.999) break
             }
-            val threshold = if (line.length >= 9) 0.66 else 0.79
-            if (best != null && bestRatio >= threshold) {
-                val previous = found[best.name]
-                if (previous == null || bestRatio > previous.second) found[best.name] = best to bestRatio
-            }
+
+            // Short names are ambiguous in OCR and are accepted only on exact match.
+            val threshold = if (cardKey.length < 8) 0.999 else 0.88
+            if (bestRatio >= threshold) found[card.name] = card to bestRatio
         }
+
         return found.values.map { (card, _) ->
             val tierScore = arenaScore(normalize(card.name), heroClassKey)
             ArenaCard(
@@ -110,6 +109,23 @@ class CardCatalog(context: Context) {
                 if (tierScore != null) "HearthArena" else "ориентировочная оценка"
             )
         }.sortedByDescending { it.score }.take(3)
+    }
+
+    private fun nameMatchScore(candidate: String, cardName: String): Double {
+        if (candidate.contains(cardName)) return 1.0
+        val minLength = (cardName.length - 1).coerceAtLeast(1)
+        val maxLength = cardName.length + 1
+        var best = 0.0
+        for (length in minLength..maxLength) {
+            if (length > candidate.length) continue
+            for (start in 0..candidate.length - length) {
+                val fragment = candidate.substring(start, start + length)
+                val ratio = similarity(fragment, cardName)
+                if (ratio > best) best = ratio
+                if (best >= 0.999) return best
+            }
+        }
+        return best
     }
 
     private fun hasArenaRating(cardKey: String, heroClassKey: String): Boolean =
