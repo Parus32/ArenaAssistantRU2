@@ -46,11 +46,16 @@ class OverlayService : Service() {
     private var density = 1
     private var lastText = ""
     private var cardCatalog: CardCatalog? = null
+    private var deckTracker: DeckTracker? = null
+    private var deckStatusText: TextView? = null
+    private var choiceButtons: LinearLayout? = null
+    private var lastChoiceKey = ""
     private var lastScanAt = 0L
 
     override fun onCreate() {
         super.onCreate()
         startForeground(NOTIFICATION_ID, makeNotification())
+        deckTracker = DeckTracker(this)
         showOverlay()
     }
 
@@ -150,13 +155,20 @@ class OverlayService : Service() {
             val normalized = lines.joinToString("\n")
             val heroClass = getSharedPreferences("arena_assistant", MODE_PRIVATE).getString("hero_class", "any") ?: "any"
             val matches = cardCatalog?.findFromOcr(text, heroClass).orEmpty()
-            val display = if (matches.isNotEmpty()) {
-                "КАРТЫ НА ЭКРАНЕ\n" +
-                    matches.joinToString("\n") { "${it.name} — ${it.score} · ${it.scoreSource}" } +
-                    "\n\nРейтинг зависит от выбранного класса; синергия с набранной колодой пока не учитывается."
+            val tracker = deckTracker
+            val ranked = matches.sortedByDescending { it.score + (tracker?.synergyBonus(it) ?: 0) }
+            val display = if (ranked.isNotEmpty()) {
+                "КАРТЫ НА ЭКРАНЕ · РЕЙТИНГ ARENA\n" +
+                    ranked.joinToString("\n") {
+                        val bonus = tracker?.synergyBonus(it) ?: 0
+                        "${it.name} — ${it.score} ${if (bonus > 0) "(+\$bonus колода)" else if (bonus < 0) "($bonus колода)" else ""}"
+                    } +
+                    "\n\nНажми «В колоду» после выбора карты. Поправка учитывает кривую и племена приблизительно."
             } else if (normalized.isNotBlank()) {
-                "Текст найден, но названия карт не совпали с базой.\n" + normalized.take(500)
+                "Текст найден, но названия карт не совпали с текущим списком Арены.\n" + normalized.take(220)
             } else "Ищу названия карт на экране…"
+            updateChoiceButtons(ranked)
+            deckStatusText?.post { deckStatusText?.text = tracker?.summary() ?: "Колода: 0/30" }
             if (display != lastText) {
                 lastText = display
                 resultText?.post { resultText?.text = display }
@@ -166,6 +178,26 @@ class OverlayService : Service() {
         } finally {
             bitmap?.recycle()
             busy.set(false)
+        }
+    }
+
+    private fun updateChoiceButtons(matches: List<ArenaCard>) {
+        val key = matches.joinToString("|") { it.name }
+        if (key == lastChoiceKey) return
+        lastChoiceKey = key
+        choiceButtons?.post {
+            val container = choiceButtons ?: return@post
+            container.removeAllViews()
+            matches.forEach { card ->
+                container.addView(Button(this).apply {
+                    text = "В колоду: ${card.name}"
+                    textSize = 10f
+                    setOnClickListener {
+                        val added = deckTracker?.add(card) ?: false
+                        deckStatusText?.text = if (added) deckTracker?.summary() else "Колода уже 30/30"
+                    }
+                })
+            }
         }
     }
 
@@ -199,6 +231,21 @@ class OverlayService : Service() {
             setTextColor(Color.WHITE); textSize = 12f; setPadding(0, 4, 0, 8)
         }
         root.addView(resultText)
+        deckStatusText = TextView(this).apply {
+            text = deckTracker?.summary() ?: "Колода: 0/30"
+            setTextColor(Color.LTGRAY); textSize = 10f; setPadding(0, 4, 0, 6)
+        }
+        root.addView(deckStatusText)
+        choiceButtons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(choiceButtons)
+        root.addView(Button(this).apply {
+            text = "Новая колода"
+            setOnClickListener {
+                deckTracker?.clear()
+                deckStatusText?.text = deckTracker?.summary() ?: "Колода: 0/30"
+                lastText = ""
+            }
+        })
         root.addView(Button(this).apply { text = "Остановить"; setOnClickListener { stopSelf() } })
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
