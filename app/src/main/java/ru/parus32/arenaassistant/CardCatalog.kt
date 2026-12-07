@@ -71,31 +71,38 @@ class CardCatalog(context: Context) {
     } catch (_: Exception) { emptyMap() }
 
     fun findFromOcr(ocrText: String, heroClassKey: String = "any"): List<ArenaCard> {
-        // OCR often returns the whole card body on one line. Compare card names
-        // only with short windows of similar length, never with an entire paragraph.
-        val rawLines = ocrText.lines().map(::normalize).filter { it.length >= 4 }
+        // Restrict OCR candidates to short word windows. Comparing every substring
+        // of every full OCR line against the entire card database was prohibitively slow.
+        val words = ocrText.lowercase(Locale.ROOT)
+            .replace("ё", "е")
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 2 }
         val candidates = LinkedHashSet<String>()
-        rawLines.forEachIndexed { index, line ->
-            candidates.add(line)
-            if (index + 1 < rawLines.size) candidates.add(line + rawLines[index + 1])
-            if (index + 2 < rawLines.size) candidates.add(line + rawLines[index + 1] + rawLines[index + 2])
+        for (i in words.indices) {
+            var phrase = ""
+            for (j in i until minOf(words.size, i + 5)) {
+                phrase += words[j]
+                if (phrase.length >= 4) candidates.add(phrase)
+                phrase = phrase.dropLast(words[j].length)
+            }
         }
+        if (candidates.isEmpty()) return emptyList()
+
+        val eligible = cards.asSequence()
+            .filter { isAvailableForClass(it, heroClassKey) }
+            .map { it to normalize(it.name) }
+            .filter { (_, key) -> key.length >= 5 && (ratings.isEmpty() || hasArenaRating(key, heroClassKey)) }
+            .toList()
 
         val found = LinkedHashMap<String, Pair<RawCard, Double>>()
-        for (card in cards) {
-            if (!isAvailableForClass(card, heroClassKey)) continue
-            val cardKey = normalize(card.name)
-            if (cardKey.length < 5) continue
-            if (ratings.isNotEmpty() && !hasArenaRating(cardKey, heroClassKey)) continue
-
+        for ((card, cardKey) in eligible) {
             var bestRatio = 0.0
             for (candidate in candidates) {
-                val ratio = nameMatchScore(candidate, cardKey)
+                if (kotlin.math.abs(candidate.length - cardKey.length) > 2) continue
+                val ratio = similarity(candidate, cardKey)
                 if (ratio > bestRatio) bestRatio = ratio
                 if (bestRatio >= 0.999) break
             }
-
-            // Short names are ambiguous in OCR and are accepted only on exact match.
             val threshold = if (cardKey.length < 8) 0.999 else 0.88
             if (bestRatio >= threshold) found[card.name] = card to bestRatio
         }
