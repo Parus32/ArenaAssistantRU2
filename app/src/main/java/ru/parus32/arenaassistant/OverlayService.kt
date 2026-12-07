@@ -189,19 +189,19 @@ class OverlayService : Service() {
             val tracker = deckTracker
             val ranked = matches.sortedByDescending { it.score + (tracker?.synergyBonus(it) ?: 0) }
             val display = if (ranked.isNotEmpty()) {
-                "КАРТЫ НА ЭКРАНЕ · РЕЙТИНГ ARENA\\n" +
-                    ranked.joinToString("\\n") {
+                "КАРТЫ НА ЭКРАНЕ · РЕЙТИНГ ARENA\n" +
+                    ranked.joinToString("\n") {
                         val bonus = tracker?.synergyBonus(it) ?: 0
                         "${it.name} — ${it.score} · ${it.scoreSource} ${if (bonus > 0) "(+$bonus колода)" else if (bonus < 0) "($bonus колода)" else ""}"
                     } +
-                    "\\n\\nНажми кнопку с названием выбранной карты. Поправка по кривой и племенам приблизительная."
+                    "\n\nНажми кнопку с названием выбранной карты. Поправка по кривой и племенам приблизительная."
             } else {
-                "Пока не вижу названия карт.\\nОткрой экран выбора трёх карт Арены и подожди пару секунд. Если не помогло — проверь выбранный класс в главном окне."
+                "Пока не вижу названия карт.\nОткрой экран выбора трёх карт Арены и подожди пару секунд. Если не помогло — проверь выбранный класс в главном окне.\n\nТекст, который удалось прочитать: ${text.replace(Regex("\\s+"), " ").take(180).ifBlank { "ничего не распознано" }}"
             }
             updateChoiceButtons(ranked)
             deckStatusText?.post { deckStatusText?.text = tracker?.summary() ?: "Колода: 0/30" }
             lastText = display
-            resultText?.post { resultText?.text = "$display\\n\\nПоиск завершён за ${matchDuration} мс." }
+            resultText?.post { resultText?.text = "$display\n\nПоиск завершён за ${matchDuration} мс." }
         } catch (e: Exception) {
             resultText?.post { resultText?.text = "Ошибка обработки кадра: " + (e.localizedMessage ?: e.javaClass.simpleName) }
         } finally {
