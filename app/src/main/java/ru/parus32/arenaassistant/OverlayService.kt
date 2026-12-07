@@ -30,6 +30,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class OverlayService : Service() {
     private lateinit var windowManager: WindowManager
@@ -43,6 +44,8 @@ class OverlayService : Service() {
     private var ocrHandler: Handler? = null
     private var tess: TessBaseAPI? = null
     private val busy = AtomicBoolean(false)
+    private val scanSequence = AtomicInteger(0)
+    private val mainHandler = Handler(android.os.Looper.getMainLooper())
     // OCR runs only on demand: initial scan, explicit rescan, or after picking a card.
     private val scanRequested = AtomicBoolean(true)
     private var screenWidth = 0
@@ -138,11 +141,22 @@ class OverlayService : Service() {
                 if (!busy.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
                 scanRequested.set(false)
                 lastScanAt = now
+                val currentScan = scanSequence.incrementAndGet()
+                mainHandler.postDelayed({
+                    if (scanSequence.get() == currentScan && busy.compareAndSet(true, false)) {
+                        scanSequence.incrementAndGet()
+                        scanRequested.set(true)
+                        ocrWorker?.quitSafely()
+                        ocrWorker = HandlerThread("arena-ocr-recovery").also { it.start() }
+                        ocrHandler = Handler(ocrWorker!!.looper)
+                        resultText?.text = "Распознавание зависло и остановлено. Нажми «Скан», чтобы попробовать ещё раз."
+                    }
+                }, 20000L)
                 try {
                     val bitmap = imageToBitmap(image)
                     image.close()
                     resultText?.post { resultText?.text = "Кадр получен. Передаю на распознавание…" }
-                    val posted = ocrHandler?.post { processBitmap(bitmap) } ?: false
+                    val posted = ocrHandler?.post { processBitmap(bitmap, currentScan) } ?: false
                     if (!posted) {
                         bitmap.recycle()
                         busy.set(false)
@@ -160,10 +174,11 @@ class OverlayService : Service() {
         }
     }
 
-    private fun processBitmap(bitmap: Bitmap) {
+    private fun processBitmap(bitmap: Bitmap, scanId: Int) {
         try {
             resultText?.post { resultText?.text = "Изображение экрана получено. Анализирую…" }
             val text = recognizeCardTitles(bitmap)
+            if (scanSequence.get() != scanId) return
             val heroClass = getSharedPreferences("arena_assistant", MODE_PRIVATE).getString("hero_class", "any") ?: "any"
             val matches = cardCatalog?.findFromOcr(text, heroClass).orEmpty()
             val tracker = deckTracker
@@ -188,7 +203,7 @@ class OverlayService : Service() {
             resultText?.post { resultText?.text = "Ошибка обработки кадра: " + (e.localizedMessage ?: e.javaClass.simpleName) }
         } finally {
             bitmap.recycle()
-            busy.set(false)
+            if (scanSequence.get() == scanId) busy.set(false)
         }
     }
 
@@ -373,7 +388,7 @@ class OverlayService : Service() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { stopSelf() }
         })
-        root.addView(controls)
+        root.addView(controls, 1)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
