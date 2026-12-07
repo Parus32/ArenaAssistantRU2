@@ -1,2 +1,14 @@
-# ArenaAssistantRU2
-Hearthstone Arena Assistant for Android
+# Arena Assistant RU
+
+Нативное Android-приложение-компаньон для Hearthstone Arena.
+
+## Сборка APK
+GitHub Actions автоматически собирает debug APK при каждом push в main. Файл доступен в Actions → последний запуск → Artifacts → ArenaAssistantRU-debug.
+
+## Текущий этап
+- Нативное Android-приложение.
+- Разрешение на отображение поверх других приложений.
+- Плавающая панель поверх игры.
+- Сборка APK через GitHub Actions.
+
+Распознавание трёх карт, русские названия, оценки 0–100, синергия и учёт текущей колоды — следующие этапы разработки. Автокликов нет.
