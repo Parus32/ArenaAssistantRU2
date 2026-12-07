@@ -83,15 +83,10 @@ class CardCatalog(context: Context) {
     private fun eligibleIndex(heroClassKey: String): SearchIndex =
         synchronized(eligibleIndexCache) {
             eligibleIndexCache.getOrPut(heroClassKey) {
-                val ratedNames = if (ratings.isEmpty()) emptySet() else if (heroClassKey == "any") {
-                    ratings.values.flatMapTo(HashSet()) { it.keys }
-                } else {
-                    (ratings[heroClassKey].orEmpty().keys + ratings["any"].orEmpty().keys).toSet()
-                }
                 val eligible = cards.asSequence()
                     .filter { isAvailableForClass(it, heroClassKey) }
                     .map { it to normalize(it.name) }
-                    .filter { (_, key) -> key.length in 5..32 && key.isNotEmpty() && (ratings.isEmpty() || key in ratedNames) }
+                    .filter { (_, key) -> key.length in 5..32 && key.isNotEmpty() }
                     .toList()
                 val grams = HashMap<String, MutableList<Pair<RawCard, String>>>()
                 eligible.forEach { pair ->
@@ -101,7 +96,7 @@ class CardCatalog(context: Context) {
             }
         }
 
-    fun findFromOcr(ocrText: String, heroClassKey: String = "any"): List<ArenaCard> {
+    fun findFromOcr(ocrText: String, heroClassKey: String = "any", progress: (String) -> Unit = {}): List<ArenaCard> {
         val words = ocrText.lowercase(Locale.ROOT)
             .replace("ё", "е")
             .split(Regex("[^\\p{L}\\p{N}]+"))
@@ -122,11 +117,14 @@ class CardCatalog(context: Context) {
             if (candidates.size >= 100) break
         }
         if (candidates.isEmpty()) return emptyList()
+        progress("Подготовка индекса карт…")
 
         // Cached trigram index tolerates OCR errors in the first character while
         // keeping the number of expensive edit-distance comparisons bounded.
         val index = eligibleIndex(heroClassKey)
+        progress("Проверяю ${candidates.size} вариантов текста…")
         val found = LinkedHashMap<String, Pair<RawCard, Double>>()
+        var checked = 0
         for (candidate in candidates) {
             val candidateGrams = trigrams(candidate)
             val shortlist = LinkedHashMap<String, Pair<RawCard, Int>>()
@@ -152,19 +150,20 @@ class CardCatalog(context: Context) {
 
             val likelyCards = shortlist.values
                 .sortedByDescending { it.second }
-                .take(80)
+                .take(120)
             for ((card, _) in likelyCards) {
                 val cardKey = normalize(card.name)
-                val maxDistance = when {
-                    cardKey.length <= 7 -> 1
-                    else -> (maxOf(cardKey.length, candidate.length) * 0.18).toInt().coerceAtLeast(1)
-                }
+                val maxDistance = maxOf(2, (maxOf(cardKey.length, candidate.length) * 0.28).toInt())
                 val distance = boundedDistance(candidate, cardKey, maxDistance) ?: continue
                 val ratio = 1.0 - distance.toDouble() / maxOf(candidate.length, cardKey.length)
+                if (ratio < 0.55) continue
                 val old = found[card.name]
                 if (old == null || ratio > old.second) found[card.name] = card to ratio
             }
+            checked++
+            if (checked % 20 == 0) progress("Проверено вариантов: $checked/${candidates.size}…")
         }
+        progress("Совпадений найдено: ${found.size}. Формирую результат…")
 
         return found.values.map { (card, _) ->
             val tierScore = arenaScore(normalize(card.name), heroClassKey)
