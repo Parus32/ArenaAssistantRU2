@@ -70,7 +70,7 @@ class CardCatalog(context: Context) {
     } catch (_: Exception) { emptyMap() }
 
     fun findFromOcr(ocrText: String, heroClassKey: String = "any"): List<ArenaCard> {
-        val lines = ocrText.lines().map(::normalize).filter { it.length >= 5 }.distinct()
+        val lines = ocrText.lines().map(::normalize).filter { it.length in 4..42 }.distinct()
         val found = LinkedHashMap<String, Pair<RawCard, Double>>()
         for (line in lines) {
             var best: RawCard? = null
@@ -81,7 +81,11 @@ class CardCatalog(context: Context) {
                 if (ratings.isNotEmpty() && !hasArenaRating(cardKey, heroClassKey)) continue
                 val candidate = cardKey
                 if (candidate.isBlank()) continue
-                val ratio = similarity(line, candidate)
+                val ratio = when {
+                    line.contains(candidate) -> 0.99
+                    candidate.contains(line) && line.length >= candidate.length * 0.7 -> 0.85
+                    else -> similarity(line, candidate)
+                }
                 if (ratio > bestRatio) { bestRatio = ratio; best = card }
                 if (ratio >= 0.98) break
             }
