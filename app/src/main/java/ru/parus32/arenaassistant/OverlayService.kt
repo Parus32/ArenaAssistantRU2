@@ -25,9 +25,9 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.googlecode.tesseract.android.TessBaseAPI
+import java.io.File
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -39,11 +39,12 @@ class OverlayService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var worker: HandlerThread? = null
+    private var tess: TessBaseAPI? = null
     private val busy = AtomicBoolean(false)
-    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private var screenWidth = 0
     private var screenHeight = 0
     private var density = 1
+    private var lastText = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -73,6 +74,33 @@ class OverlayService : Service() {
             .setSmallIcon(android.R.drawable.ic_menu_info_details).setOngoing(true).build()
     }
 
+    private fun initOcr(): Boolean {
+        return try {
+            val base = File(filesDir, "tesseract")
+            val data = File(base, "tessdata")
+            data.mkdirs()
+            listOf("rus", "eng").forEach { lang ->
+                val target = File(data, "$lang.traineddata")
+                if (!target.exists() || target.length() < 100_000) {
+                    assets.open("tessdata/$lang.traineddata").use { input ->
+                        FileOutputStream(target).use { output -> input.copyTo(output) }
+                    }
+                }
+            }
+            TessBaseAPI().also { api ->
+                if (!api.init(base.absolutePath, "rus+eng")) {
+                    api.end()
+                    throw IllegalStateException("Не удалось загрузить языковые модели")
+                }
+                tess = api
+            }
+            true
+        } catch (e: Exception) {
+            resultText?.post { resultText?.text = "Ошибка подготовки OCR: ${e.message}" }
+            false
+        }
+    }
+
     private fun startCapture(code: Int, data: Intent) {
         try {
             val metrics = resources.displayMetrics
@@ -81,6 +109,7 @@ class OverlayService : Service() {
             density = metrics.densityDpi
             worker = HandlerThread("arena-screen-reader").also { it.start() }
             val handler = Handler(worker!!.looper)
+            if (!initOcr()) return
             imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(code, data)
@@ -97,34 +126,30 @@ class OverlayService : Service() {
                 if (!busy.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
                 processImage(image)
             }, handler)
-            resultText?.text = "Экран подключён. Ищу текст карт…"
+            resultText?.text = "Экран подключён. Распознаю русские и английские названия…"
         } catch (e: Exception) {
             resultText?.text = "Не удалось начать захват экрана: ${e.message ?: "ошибка"}"
         }
     }
 
     private fun processImage(image: Image) {
+        var bitmap: Bitmap? = null
         try {
-            val bitmap = imageToBitmap(image)
+            bitmap = imageToBitmap(image)
             image.close()
-            recognizer.process(InputImage.fromBitmap(bitmap, 0))
-                .addOnSuccessListener { result ->
-                    val lines = result.textBlocks.flatMap { it.lines }.map { it.text.trim() }
-                        .filter { it.length >= 3 }.distinct().take(18)
-                    if (lines.isNotEmpty()) {
-                        resultText?.post {
-                            resultText?.text = "РАСПОЗНАННЫЙ ТЕКСТ ЭКРАНА\n" + lines.joinToString("\n")
-                        }
-                    } else {
-                        resultText?.post { resultText?.text = "Экран анализируется. Текст карт пока не найден." }
-                    }
-                }
-                .addOnFailureListener { error ->
-                    resultText?.post { resultText?.text = "Ошибка распознавания: ${error.localizedMessage}" }
-                }
-                .addOnCompleteListener { bitmap.recycle(); busy.set(false) }
-        } catch (_: Exception) {
-            try { image.close() } catch (_: Exception) {}
+            val api = tess ?: throw IllegalStateException("OCR не инициализирован")
+            api.setImage(bitmap)
+            val text = api.utF8Text.orEmpty()
+            val lines = text.lines().map { it.trim() }.filter { it.length >= 3 }.distinct().take(20)
+            val normalized = lines.joinToString("\n")
+            if (normalized.isNotBlank() && normalized != lastText) {
+                lastText = normalized
+                resultText?.post { resultText?.text = "РАСПОЗНАННЫЙ ТЕКСТ ЭКРАНА\n" + normalized }
+            }
+        } catch (e: Exception) {
+            resultText?.post { resultText?.text = "Ошибка распознавания: ${e.localizedMessage}" }
+        } finally {
+            bitmap?.recycle()
             busy.set(false)
         }
     }
@@ -134,8 +159,7 @@ class OverlayService : Service() {
         val buffer: ByteBuffer = plane.buffer
         val pixelStride = plane.pixelStride
         val rowStride = plane.rowStride
-        val rowPadding = rowStride - pixelStride * screenWidth
-        val paddedWidth = screenWidth + rowPadding / pixelStride
+        val paddedWidth = screenWidth + (rowStride - pixelStride * screenWidth) / pixelStride
         val padded = Bitmap.createBitmap(paddedWidth, screenHeight, Bitmap.Config.ARGB_8888)
         padded.copyPixelsFromBuffer(buffer)
         val cropped = Bitmap.createBitmap(padded, 0, 0, screenWidth, screenHeight)
@@ -192,7 +216,7 @@ class OverlayService : Service() {
         imageReader?.close()
         projection?.stop()
         worker?.quitSafely()
-        try { recognizer.close() } catch (_: Exception) {}
+        tess?.end()
         panel?.let { if (::windowManager.isInitialized) windowManager.removeView(it) }
         panel = null
         super.onDestroy()
