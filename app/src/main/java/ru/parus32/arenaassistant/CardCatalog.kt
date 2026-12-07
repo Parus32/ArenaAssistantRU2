@@ -71,40 +71,53 @@ class CardCatalog(context: Context) {
     } catch (_: Exception) { emptyMap() }
 
     fun findFromOcr(ocrText: String, heroClassKey: String = "any"): List<ArenaCard> {
-        // Restrict OCR candidates to short word windows. Comparing every substring
-        // of every full OCR line against the entire card database was prohibitively slow.
+        // OCR can return the whole game screen. Keep matching strictly bounded.
         val words = ocrText.lowercase(Locale.ROOT)
             .replace("ё", "е")
             .split(Regex("[^\\p{L}\\p{N}]+"))
+            .asSequence()
             .filter { it.length >= 2 }
+            .take(36)
+            .toList()
+
         val candidates = LinkedHashSet<String>()
         for (i in words.indices) {
             var phrase = ""
-            for (j in i until minOf(words.size, i + 5)) {
+            for (j in i until minOf(words.size, i + 4)) {
                 phrase += words[j]
-                if (phrase.length >= 4) candidates.add(phrase)
+                if (phrase.length in 5..32) candidates.add(phrase)
                 phrase = phrase.dropLast(words[j].length)
+                if (candidates.size >= 140) break
             }
+            if (candidates.size >= 140) break
         }
         if (candidates.isEmpty()) return emptyList()
+
+        val ratedNames = if (ratings.isEmpty()) emptySet() else if (heroClassKey == "any") {
+            ratings.values.flatMapTo(HashSet()) { it.keys }
+        } else {
+            (ratings[heroClassKey].orEmpty().keys + ratings["any"].orEmpty().keys).toSet()
+        }
 
         val eligible = cards.asSequence()
             .filter { isAvailableForClass(it, heroClassKey) }
             .map { it to normalize(it.name) }
-            .filter { (_, key) -> key.length >= 5 && (ratings.isEmpty() || hasArenaRating(key, heroClassKey)) }
-            .toList()
+            .filter { (_, key) -> key.length in 5..32 && (ratings.isEmpty() || key in ratedNames) }
+            .groupBy { it.second.length }
 
         val found = LinkedHashMap<String, Pair<RawCard, Double>>()
-        for ((card, cardKey) in eligible) {
-            var bestRatio = 0.0
-            for (candidate in candidates) {
-                if (kotlin.math.abs(candidate.length - cardKey.length) > 2) continue
-                val ratio = similarity(candidate, cardKey)
-                if (ratio > bestRatio) bestRatio = ratio
-                if (bestRatio >= 0.999) break
+        for (candidate in candidates) {
+            val minLength = (candidate.length - 2).coerceAtLeast(5)
+            val maxLength = candidate.length + 2
+            for (length in minLength..maxLength) {
+                for ((card, cardKey) in eligible[length].orEmpty()) {
+                    val maxDistance = if (cardKey.length < 8) 0 else (maxOf(cardKey.length, candidate.length) * 0.12).toInt().coerceAtLeast(1)
+                    val distance = boundedDistance(candidate, cardKey, maxDistance) ?: continue
+                    val ratio = 1.0 - distance.toDouble() / maxOf(candidate.length, cardKey.length)
+                    val old = found[card.name]
+                    if (old == null || ratio > old.second) found[card.name] = card to ratio
+                }
             }
-            val threshold = if (cardKey.length < 8) 0.999 else 0.88
-            if (bestRatio >= threshold) found[card.name] = card to bestRatio
         }
 
         return found.values.map { (card, _) ->
@@ -116,6 +129,34 @@ class CardCatalog(context: Context) {
                 if (tierScore != null) "HearthArena" else "ориентировочная оценка"
             )
         }.sortedByDescending { it.score }.take(3)
+    }
+
+    // Levenshtein with a strict cutoff: reject a candidate as soon as it cannot
+    // possibly reach the OCR similarity threshold.
+    private fun boundedDistance(a: String, b: String, limit: Int): Int? {
+        if (kotlin.math.abs(a.length - b.length) > limit) return null
+        if (a == b) return 0
+        if (limit == 0) return null
+        var previous = IntArray(b.length + 1) { it }
+        var current = IntArray(b.length + 1)
+        for (i in a.indices) {
+            current[0] = i + 1
+            var rowMin = current[0]
+            val from = maxOf(1, i + 1 - limit)
+            val to = minOf(b.length, i + 1 + limit)
+            for (j in 1 until from) current[j] = limit + 1
+            for (j in from..to) {
+                val cost = if (a[i] == b[j - 1]) 0 else 1
+                current[j] = minOf(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + cost)
+                rowMin = minOf(rowMin, current[j])
+            }
+            for (j in (to + 1)..b.length) if (j <= b.length) current[j] = limit + 1
+            if (rowMin > limit) return null
+            val swap = previous
+            previous = current
+            current = swap
+        }
+        return previous[b.length].takeIf { it <= limit }
     }
 
     private fun nameMatchScore(candidate: String, cardName: String): Double {
