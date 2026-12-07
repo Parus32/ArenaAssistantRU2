@@ -148,9 +148,17 @@ class OverlayService : Service() {
             val text = api.getUTF8Text().orEmpty()
             val lines = text.lines().map { it.trim() }.filter { it.length >= 3 }.distinct().take(20)
             val normalized = lines.joinToString("\n")
-            if (normalized.isNotBlank() && normalized != lastText) {
-                lastText = normalized
-                resultText?.post { resultText?.text = "РАСПОЗНАННЫЙ ТЕКСТ ЭКРАНА\n" + normalized }
+            val matches = cardCatalog?.findFromOcr(text).orEmpty()
+            val display = if (matches.isNotEmpty()) {
+                "КАРТЫ НА ЭКРАНЕ · ПРЕДВАРИТЕЛЬНО\n" +
+                    matches.joinToString("\n") { "${it.name} — ${it.score}/100" } +
+                    "\n\nОценка ориентировочная, без учёта текущей колоды."
+            } else if (normalized.isNotBlank()) {
+                "Текст найден, но названия карт не совпали с базой.\n" + normalized.take(500)
+            } else "Ищу названия карт на экране…"
+            if (display != lastText) {
+                lastText = display
+                resultText?.post { resultText?.text = display }
             }
         } catch (e: Exception) {
             resultText?.post { resultText?.text = "Ошибка распознавания: ${e.localizedMessage}" }
