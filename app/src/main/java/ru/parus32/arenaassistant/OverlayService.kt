@@ -181,7 +181,11 @@ class OverlayService : Service() {
             if (scanSequence.get() != scanId) return
             resultText?.post { resultText?.text = "Текст прочитан. Ищу совпадения в базе карт…" }
             val heroClass = getSharedPreferences("arena_assistant", MODE_PRIVATE).getString("hero_class", "any") ?: "any"
-            val matches = cardCatalog?.findFromOcr(text, heroClass).orEmpty()
+            val matchStartedAt = System.currentTimeMillis()
+            val matches = cardCatalog?.findFromOcr(text, heroClass) { stage ->
+                resultText?.post { resultText?.text = stage }
+            }.orEmpty()
+            val matchDuration = System.currentTimeMillis() - matchStartedAt
             val tracker = deckTracker
             val ranked = matches.sortedByDescending { it.score + (tracker?.synergyBonus(it) ?: 0) }
             val display = if (ranked.isNotEmpty()) {
@@ -196,10 +200,8 @@ class OverlayService : Service() {
             }
             updateChoiceButtons(ranked)
             deckStatusText?.post { deckStatusText?.text = tracker?.summary() ?: "Колода: 0/30" }
-            if (display != lastText) {
-                lastText = display
-                resultText?.post { resultText?.text = display }
-            }
+            lastText = display
+            resultText?.post { resultText?.text = "$display\\n\\nПоиск завершён за ${matchDuration} мс." }
         } catch (e: Exception) {
             resultText?.post { resultText?.text = "Ошибка обработки кадра: " + (e.localizedMessage ?: e.javaClass.simpleName) }
         } finally {
