@@ -71,26 +71,32 @@ class CardCatalog(context: Context) {
     } catch (_: Exception) { emptyMap() }
 
     fun findFromOcr(ocrText: String, heroClassKey: String = "any"): List<ArenaCard> {
-        val lines = ocrText.lines().map(::normalize).filter { it.length in 4..42 }.distinct()
+        val rawLines = ocrText.lines().map(::normalize).filter { it.length >= 3 }
+        val variants = LinkedHashSet<String>()
+        rawLines.forEachIndexed { index, line ->
+            variants.add(line)
+            if (index + 1 < rawLines.size) variants.add(line + rawLines[index + 1])
+            if (index + 2 < rawLines.size) variants.add(line + rawLines[index + 1] + rawLines[index + 2])
+        }
         val found = LinkedHashMap<String, Pair<RawCard, Double>>()
-        for (line in lines) {
+        for (line in variants) {
             var best: RawCard? = null
             var bestRatio = 0.0
             for (card in cards) {
                 if (!isAvailableForClass(card, heroClassKey)) continue
                 val cardKey = normalize(card.name)
                 if (ratings.isNotEmpty() && !hasArenaRating(cardKey, heroClassKey)) continue
-                val candidate = cardKey
-                if (candidate.isBlank()) continue
+                if (cardKey.isBlank()) continue
                 val ratio = when {
-                    line.contains(candidate) -> 0.99
-                    candidate.contains(line) && line.length >= candidate.length * 0.7 -> 0.85
-                    else -> similarity(line, candidate)
+                    line.contains(cardKey) -> 0.99
+                    cardKey.contains(line) && line.length >= cardKey.length * 0.68 -> 0.88
+                    else -> similarity(line, cardKey)
                 }
                 if (ratio > bestRatio) { bestRatio = ratio; best = card }
-                if (ratio >= 0.98) break
+                if (ratio >= 0.99) break
             }
-            if (best != null && bestRatio >= 0.72) {
+            val threshold = if (line.length >= 9) 0.66 else 0.79
+            if (best != null && bestRatio >= threshold) {
                 val previous = found[best.name]
                 if (previous == null || bestRatio > previous.second) found[best.name] = best to bestRatio
             }
