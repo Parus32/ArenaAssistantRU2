@@ -71,7 +71,7 @@ class DeckTracker(context: Context) {
     fun summary(): String {
         val deck = cards()
         val curve = (1..6).map { cost -> deck.count { if (cost == 6) it.cost >= 6 else it.cost == cost } }
-        return "Колода: \${deck.size}/30 · кривая 1–6+: \${curve.joinToString("/")}"
+        return "Колода: ${deck.size}/30 · кривая 1–6+: ${curve.joinToString("/")}"
     }
 
     private fun save(cards: List<DeckCard>) {
