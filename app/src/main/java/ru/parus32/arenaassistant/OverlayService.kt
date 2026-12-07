@@ -159,8 +159,7 @@ class OverlayService : Service() {
     private fun processBitmap(bitmap: Bitmap) {
         try {
             resultText?.post { resultText?.text = "Изображение экрана получено. Анализирую…" }
-            val api = tess ?: throw IllegalStateException("OCR не инициализирован")
-            val text = recognizeCardTitles(bitmap, api)
+            val text = recognizeCardTitles(bitmap)
             val heroClass = getSharedPreferences("arena_assistant", MODE_PRIVATE).getString("hero_class", "any") ?: "any"
             val matches = cardCatalog?.findFromOcr(text, heroClass).orEmpty()
             val tracker = deckTracker
@@ -189,7 +188,7 @@ class OverlayService : Service() {
         }
     }
 
-    private fun recognizeCardTitles(source: Bitmap, unusedApi: TessBaseAPI?): String {
+    private fun recognizeCardTitles(source: Bitmap): String {
         val recognized = StringBuilder()
         val base = File(filesDir, "tesseract")
 
@@ -217,13 +216,14 @@ class OverlayService : Service() {
                 scaled = if (targetWidth != crop.width || targetHeight != crop.height)
                     Bitmap.createScaledBitmap(crop, targetWidth, targetHeight, true) else crop
 
-                api = TessBaseAPI()
-                if (!api.init(base.absolutePath, "rus+eng")) {
+                val engine = TessBaseAPI()
+                api = engine
+                if (!engine.init(base.absolutePath, "rus+eng")) {
                     throw IllegalStateException("Не удалось запустить распознавание карты ${index + 1}")
                 }
-                api.setPageSegMode(7)
-                api.setImage(scaled)
-                recognized.append(api.getUTF8Text().orEmpty()).append("\n")
+                engine.setPageSegMode(7)
+                engine.setImage(scaled)
+                recognized.append(engine.getUTF8Text().orEmpty()).append("\n")
             } catch (e: Exception) {
                 recognized.append("\n")
             } finally {
