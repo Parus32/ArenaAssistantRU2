@@ -43,6 +43,8 @@ class OverlayService : Service() {
     private var ocrHandler: Handler? = null
     private var tess: TessBaseAPI? = null
     private val busy = AtomicBoolean(false)
+    // OCR runs only on demand: initial scan, explicit rescan, or after picking a card.
+    private val scanRequested = AtomicBoolean(true)
     private var screenWidth = 0
     private var screenHeight = 0
     private var density = 1
@@ -130,10 +132,12 @@ class OverlayService : Service() {
             )
             imageReader?.setOnImageAvailableListener({ reader ->
                 val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+                if (!scanRequested.get()) { image.close(); return@setOnImageAvailableListener }
                 val now = System.currentTimeMillis()
-                if (now - lastScanAt < 2500L) { image.close(); return@setOnImageAvailableListener }
-                lastScanAt = now
+                if (now - lastScanAt < 1200L) { image.close(); return@setOnImageAvailableListener }
                 if (!busy.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
+                scanRequested.set(false)
+                lastScanAt = now
                 try {
                     val bitmap = imageToBitmap(image)
                     image.close()
@@ -273,7 +277,11 @@ class OverlayService : Service() {
                     setOnClickListener {
                         val added = deckTracker?.add(card) ?: false
                         deckStatusText?.text = if (added) deckTracker?.summary() else "Колода уже 30/30"
-                        if (added) isEnabled = false
+                        if (added) {
+                            isEnabled = false
+                            scanRequested.set(true)
+                            resultText?.text = "Карта добавлена. Жду следующий выбор — распознаю автоматически."
+                        }
                     }
                 })
             }
@@ -326,6 +334,16 @@ class OverlayService : Service() {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
         controls.addView(Button(this).apply {
+            text = "Скан"
+            textSize = 10f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                scanRequested.set(true)
+                lastScanAt = 0L
+                resultText?.text = "Запрошено новое распознавание…"
+            }
+        })
+        controls.addView(Button(this).apply {
             text = "Назад"
             textSize = 10f
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -334,6 +352,7 @@ class OverlayService : Service() {
                 deckStatusText?.text = deckTracker?.summary() ?: "Колода: 0/30"
                 lastChoiceKey = ""
                 lastText = ""
+                scanRequested.set(true)
             }
         })
         controls.addView(Button(this).apply {
@@ -345,6 +364,7 @@ class OverlayService : Service() {
                 deckStatusText?.text = deckTracker?.summary() ?: "Колода: 0/30"
                 lastChoiceKey = ""
                 lastText = ""
+                scanRequested.set(true)
             }
         })
         controls.addView(Button(this).apply {
