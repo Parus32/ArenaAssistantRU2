@@ -45,6 +45,7 @@ class OverlayService : Service() {
     private var screenHeight = 0
     private var density = 1
     private var lastText = ""
+    private var lastScanAt = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -123,6 +124,9 @@ class OverlayService : Service() {
             )
             imageReader?.setOnImageAvailableListener({ reader ->
                 val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+                val now = System.currentTimeMillis()
+                if (now - lastScanAt < 1200L) { image.close(); return@setOnImageAvailableListener }
+                lastScanAt = now
                 if (!busy.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
                 processImage(image)
             }, handler)
@@ -139,7 +143,7 @@ class OverlayService : Service() {
             image.close()
             val api = tess ?: throw IllegalStateException("OCR не инициализирован")
             api.setImage(bitmap)
-            val text = api.utF8Text.orEmpty()
+            val text = api.getUTF8Text().orEmpty()
             val lines = text.lines().map { it.trim() }.filter { it.length >= 3 }.distinct().take(20)
             val normalized = lines.joinToString("\n")
             if (normalized.isNotBlank() && normalized != lastText) {
