@@ -161,7 +161,7 @@ class OverlayService : Service() {
                 "КАРТЫ НА ЭКРАНЕ · РЕЙТИНГ ARENA\n" +
                     ranked.joinToString("\n") {
                         val bonus = tracker?.synergyBonus(it) ?: 0
-                        "${it.name} — ${it.score} ${if (bonus > 0) "(+\$bonus колода)" else if (bonus < 0) "($bonus колода)" else ""}"
+                        "${it.name} — ${it.score} ${if (bonus > 0) "(+$bonus колода)" else if (bonus < 0) "($bonus колода)" else ""}"
                     } +
                     "\n\nНажми «В колоду» после выбора карты. Поправка учитывает кривую и племена приблизительно."
             } else if (normalized.isNotBlank()) {
