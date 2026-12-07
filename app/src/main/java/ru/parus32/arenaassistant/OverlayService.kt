@@ -151,7 +151,7 @@ class OverlayService : Service() {
                         ocrHandler = Handler(ocrWorker!!.looper)
                         resultText?.text = "Распознавание зависло и остановлено. Нажми «Скан», чтобы попробовать ещё раз."
                     }
-                }, 20000L)
+                }, 45000L)
                 try {
                     val bitmap = imageToBitmap(image)
                     image.close()
@@ -208,50 +208,33 @@ class OverlayService : Service() {
     }
 
     private fun recognizeCardTitles(source: Bitmap): String {
-        val recognized = StringBuilder()
+        // Один вызов Tesseract на общей полосе с тремя заголовками:
+        // три отдельных native-вызова зависали на некоторых устройствах.
+        resultText?.post { resultText?.text = "Распознаю названия трёх карт…" }
         val base = File(filesDir, "tesseract")
-
-        // Process one compact title strip at a time with a fresh native OCR
-        // instance. PSM 7 treats the crop as a single title line and avoids
-        // the expensive sparse-layout analysis that stalled on card 3.
-        val bandTop = (source.height * 0.28f).toInt().coerceIn(0, source.height - 1)
-        val bandBottom = (source.height * 0.58f).toInt().coerceIn(bandTop + 1, source.height)
-        val bandHeight = bandBottom - bandTop
-        val third = source.width / 3
-        val overlap = (source.width * 0.025f).toInt()
-        val starts = listOf(0, (third - overlap).coerceAtLeast(0), (third * 2 - overlap).coerceAtLeast(0))
-
-        starts.forEachIndexed { index, left ->
-            resultText?.post { resultText?.text = "Обрабатываю карту ${index + 1} из 3…" }
-            var crop: Bitmap? = null
-            var scaled: Bitmap? = null
-            var api: TessBaseAPI? = null
-            try {
-                val right = if (index == 2) source.width else (left + third + overlap * 2).coerceAtMost(source.width)
-                crop = Bitmap.createBitmap(source, left, bandTop, (right - left).coerceAtLeast(1), bandHeight)
-                val scale = minOf(1.0f, 900f / maxOf(crop.width, crop.height))
-                val targetWidth = (crop.width * scale).toInt().coerceAtLeast(1)
-                val targetHeight = (crop.height * scale).toInt().coerceAtLeast(1)
-                scaled = if (targetWidth != crop.width || targetHeight != crop.height)
-                    Bitmap.createScaledBitmap(crop, targetWidth, targetHeight, true) else crop
-
-                val engine = TessBaseAPI()
-                api = engine
-                if (!engine.init(base.absolutePath, "rus+eng")) {
-                    throw IllegalStateException("Не удалось запустить распознавание карты ${index + 1}")
-                }
-                engine.setPageSegMode(7)
-                engine.setImage(scaled)
-                recognized.append(engine.getUTF8Text().orEmpty()).append("\n")
-            } catch (e: Exception) {
-                recognized.append("\n")
-            } finally {
-                try { api?.recycle() } catch (_: Exception) {}
-                if (scaled !== crop) scaled?.recycle()
-                crop?.recycle()
+        var crop: Bitmap? = null
+        var scaled: Bitmap? = null
+        var api: TessBaseAPI? = null
+        try {
+            val top = (source.height * 0.22f).toInt().coerceIn(0, source.height - 1)
+            val bottom = (source.height * 0.62f).toInt().coerceIn(top + 1, source.height)
+            crop = Bitmap.createBitmap(source, 0, top, source.width, bottom - top)
+            val targetWidth = (crop.width * 1.5f).toInt().coerceAtMost(2200)
+            val targetHeight = (crop.height * 1.5f).toInt().coerceAtMost(1200)
+            scaled = Bitmap.createScaledBitmap(crop, targetWidth, targetHeight, true)
+            val engine = TessBaseAPI()
+            api = engine
+            if (!engine.init(base.absolutePath, "rus+eng")) {
+                throw IllegalStateException("Не удалось запустить распознавание текста")
             }
+            engine.setPageSegMode(11)
+            engine.setImage(scaled)
+            return engine.getUTF8Text().orEmpty()
+        } finally {
+            try { api?.recycle() } catch (_: Exception) {}
+            scaled?.recycle()
+            crop?.recycle()
         }
-        return recognized.toString()
     }
 
     private fun enhanceForOcr(source: Bitmap): Bitmap {
