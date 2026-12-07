@@ -39,6 +39,8 @@ class OverlayService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var worker: HandlerThread? = null
+    private var ocrWorker: HandlerThread? = null
+    private var ocrHandler: Handler? = null
     private var tess: TessBaseAPI? = null
     private val busy = AtomicBoolean(false)
     private var screenWidth = 0
@@ -117,6 +119,8 @@ class OverlayService : Service() {
             density = metrics.densityDpi
             worker = HandlerThread("arena-screen-reader").also { it.start() }
             val handler = Handler(worker!!.looper)
+            ocrWorker = HandlerThread("arena-ocr-worker").also { it.start() }
+            ocrHandler = Handler(ocrWorker!!.looper)
             if (!initOcr()) return
             imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -135,8 +139,21 @@ class OverlayService : Service() {
                 if (now - lastScanAt < 2500L) { image.close(); return@setOnImageAvailableListener }
                 lastScanAt = now
                 if (!busy.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
-                resultText?.post { resultText?.text = "КАДР ПОЛУЧЕН. Читаю названия карт…" }
-                processImage(image)
+                try {
+                    val bitmap = imageToBitmap(image)
+                    image.close()
+                    resultText?.post { resultText?.text = "Кадр получен. Передаю на распознавание…" }
+                    val posted = ocrHandler?.post { processBitmap(bitmap) } ?: false
+                    if (!posted) {
+                        bitmap.recycle()
+                        busy.set(false)
+                        resultText?.post { resultText?.text = "Ошибка: поток распознавания не запущен." }
+                    }
+                } catch (e: Exception) {
+                    try { image.close() } catch (_: Exception) {}
+                    busy.set(false)
+                    resultText?.post { resultText?.text = "Ошибка получения кадра: " + (e.localizedMessage ?: e.javaClass.simpleName) }
+                }
             }, handler)
             resultText?.text = "Экран подключён. Распознаю русские и английские названия…"
         } catch (e: Exception) {
@@ -144,11 +161,8 @@ class OverlayService : Service() {
         }
     }
 
-    private fun processImage(image: Image) {
-        var bitmap: Bitmap? = null
+    private fun processBitmap(bitmap: Bitmap) {
         try {
-            bitmap = imageToBitmap(image)
-            image.close()
             resultText?.post { resultText?.text = "Изображение экрана получено. Анализирую…" }
             val api = tess ?: throw IllegalStateException("OCR не инициализирован")
             val text = recognizeCardTitles(bitmap, api)
@@ -157,14 +171,14 @@ class OverlayService : Service() {
             val tracker = deckTracker
             val ranked = matches.sortedByDescending { it.score + (tracker?.synergyBonus(it) ?: 0) }
             val display = if (ranked.isNotEmpty()) {
-                "КАРТЫ НА ЭКРАНЕ · РЕЙТИНГ ARENA\n" +
-                    ranked.joinToString("\n") {
+                "КАРТЫ НА ЭКРАНЕ · РЕЙТИНГ ARENA\\n" +
+                    ranked.joinToString("\\n") {
                         val bonus = tracker?.synergyBonus(it) ?: 0
                         "${it.name} — ${it.score} · ${it.scoreSource} ${if (bonus > 0) "(+$bonus колода)" else if (bonus < 0) "($bonus колода)" else ""}"
                     } +
-                    "\n\nНажми кнопку с названием выбранной карты. Поправка по кривой и племенам приблизительная."
+                    "\\n\\nНажми кнопку с названием выбранной карты. Поправка по кривой и племенам приблизительная."
             } else {
-                "Пока не вижу названия карт.\nОткрой экран выбора трёх карт Арены и подожди пару секунд. Если не помогло — проверь выбранный класс в главном окне."
+                "Пока не вижу названия карт.\\nОткрой экран выбора трёх карт Арены и подожди пару секунд. Если не помогло — проверь выбранный класс в главном окне."
             }
             updateChoiceButtons(ranked)
             deckStatusText?.post { deckStatusText?.text = tracker?.summary() ?: "Колода: 0/30" }
@@ -175,11 +189,10 @@ class OverlayService : Service() {
         } catch (e: Exception) {
             resultText?.post { resultText?.text = "Ошибка обработки кадра: " + (e.localizedMessage ?: e.javaClass.simpleName) }
         } finally {
-            bitmap?.recycle()
+            bitmap.recycle()
             busy.set(false)
         }
     }
-
 
     private fun recognizeCardTitles(source: Bitmap, api: TessBaseAPI): String {
         val recognized = StringBuilder()
@@ -364,7 +377,9 @@ class OverlayService : Service() {
         imageReader?.close()
         val thread = worker
         thread?.quitSafely()
-        try { thread?.join(2000) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        val ocrThread = ocrWorker
+        ocrThread?.quitSafely()
+        try { thread?.join(1000); ocrThread?.join(1000) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         tess?.recycle()
         panel?.let { if (::windowManager.isInitialized) windowManager.removeView(it) }
         panel = null
