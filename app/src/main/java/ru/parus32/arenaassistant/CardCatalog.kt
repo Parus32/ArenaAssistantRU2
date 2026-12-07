@@ -70,14 +70,32 @@ class CardCatalog(context: Context) {
         }
     } catch (_: Exception) { emptyMap() }
 
+    private val eligibleIndexCache = HashMap<String, Map<Int, Map<Char, List<Pair<RawCard, String>>>>>()
+
+    private fun eligibleIndex(heroClassKey: String): Map<Int, Map<Char, List<Pair<RawCard, String>>>> =
+        synchronized(eligibleIndexCache) {
+            eligibleIndexCache.getOrPut(heroClassKey) {
+                val ratedNames = if (ratings.isEmpty()) emptySet() else if (heroClassKey == "any") {
+                    ratings.values.flatMapTo(HashSet()) { it.keys }
+                } else {
+                    (ratings[heroClassKey].orEmpty().keys + ratings["any"].orEmpty().keys).toSet()
+                }
+                cards.asSequence()
+                    .filter { isAvailableForClass(it, heroClassKey) }
+                    .map { it to normalize(it.name) }
+                    .filter { (_, key) -> key.length in 5..32 && key.isNotEmpty() && (ratings.isEmpty() || key in ratedNames) }
+                    .groupBy { it.second.length }
+                    .mapValues { (_, byLength) -> byLength.groupBy { it.second.first() } }
+            }
+        }
+
     fun findFromOcr(ocrText: String, heroClassKey: String = "any"): List<ArenaCard> {
-        // OCR can return the whole game screen. Keep matching strictly bounded.
         val words = ocrText.lowercase(Locale.ROOT)
             .replace("ё", "е")
             .split(Regex("[^\\p{L}\\p{N}]+"))
             .asSequence()
             .filter { it.length >= 2 }
-            .take(36)
+            .take(30)
             .toList()
 
         val candidates = LinkedHashSet<String>()
@@ -87,31 +105,24 @@ class CardCatalog(context: Context) {
                 phrase += words[j]
                 if (phrase.length in 5..32) candidates.add(phrase)
                 phrase = phrase.dropLast(words[j].length)
-                if (candidates.size >= 140) break
+                if (candidates.size >= 100) break
             }
-            if (candidates.size >= 140) break
+            if (candidates.size >= 100) break
         }
         if (candidates.isEmpty()) return emptyList()
 
-        val ratedNames = if (ratings.isEmpty()) emptySet() else if (heroClassKey == "any") {
-            ratings.values.flatMapTo(HashSet()) { it.keys }
-        } else {
-            (ratings[heroClassKey].orEmpty().keys + ratings["any"].orEmpty().keys).toSet()
-        }
-
-        val eligible = cards.asSequence()
-            .filter { isAvailableForClass(it, heroClassKey) }
-            .map { it to normalize(it.name) }
-            .filter { (_, key) -> key.length in 5..32 && (ratings.isEmpty() || key in ratedNames) }
-            .groupBy { it.second.length }
-
+        // This index is built once per selected class and reused on every scan.
+        val index = eligibleIndex(heroClassKey)
         val found = LinkedHashMap<String, Pair<RawCard, Double>>()
         for (candidate in candidates) {
             val minLength = (candidate.length - 2).coerceAtLeast(5)
             val maxLength = candidate.length + 2
+            val first = candidate.first()
             for (length in minLength..maxLength) {
-                for ((card, cardKey) in eligible[length].orEmpty()) {
-                    val maxDistance = if (cardKey.length < 8) 0 else (maxOf(cardKey.length, candidate.length) * 0.12).toInt().coerceAtLeast(1)
+                val likelyCards = index[length]?.get(first).orEmpty()
+                for ((card, cardKey) in likelyCards) {
+                    val maxDistance = if (cardKey.length < 8) 0 else
+                        (maxOf(cardKey.length, candidate.length) * 0.12).toInt().coerceAtLeast(1)
                     val distance = boundedDistance(candidate, cardKey, maxDistance) ?: continue
                     val ratio = 1.0 - distance.toDouble() / maxOf(candidate.length, cardKey.length)
                     val old = found[card.name]
