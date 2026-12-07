@@ -132,9 +132,10 @@ class OverlayService : Service() {
             imageReader?.setOnImageAvailableListener({ reader ->
                 val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
                 val now = System.currentTimeMillis()
-                if (now - lastScanAt < 1200L) { image.close(); return@setOnImageAvailableListener }
+                if (now - lastScanAt < 2500L) { image.close(); return@setOnImageAvailableListener }
                 lastScanAt = now
                 if (!busy.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
+                resultText?.post { resultText?.text = "КАДР ПОЛУЧЕН. Читаю названия карт…" }
                 processImage(image)
             }, handler)
             resultText?.text = "Экран подключён. Распознаю русские и английские названия…"
@@ -148,9 +149,8 @@ class OverlayService : Service() {
         try {
             bitmap = imageToBitmap(image)
             image.close()
+            resultText?.post { resultText?.text = "Изображение экрана получено. Анализирую…" }
             val api = tess ?: throw IllegalStateException("OCR не инициализирован")
-            // OCR the three card columns separately. On a full game screen the
-            // decorative title text is too small for reliable page segmentation.
             val text = recognizeCardTitles(bitmap, api)
             val heroClass = getSharedPreferences("arena_assistant", MODE_PRIVATE).getString("hero_class", "any") ?: "any"
             val matches = cardCatalog?.findFromOcr(text, heroClass).orEmpty()
@@ -173,7 +173,7 @@ class OverlayService : Service() {
                 resultText?.post { resultText?.text = display }
             }
         } catch (e: Exception) {
-            resultText?.post { resultText?.text = "Ошибка распознавания: ${e.localizedMessage}" }
+            resultText?.post { resultText?.text = "Ошибка обработки кадра: " + (e.localizedMessage ?: e.javaClass.simpleName) }
         } finally {
             bitmap?.recycle()
             busy.set(false)
