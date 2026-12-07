@@ -150,9 +150,11 @@ class OverlayService : Service() {
             image.close()
             val api = tess ?: throw IllegalStateException("OCR не инициализирован")
             api.setImage(bitmap)
-            val text = api.getUTF8Text().orEmpty()
-            val lines = text.lines().map { it.trim() }.filter { it.length >= 3 }.distinct().take(20)
-            val normalized = lines.joinToString("\n")
+            api.setPageSegMode(11)
+            val sparseText = api.getUTF8Text().orEmpty()
+            api.setPageSegMode(3)
+            val automaticText = api.getUTF8Text().orEmpty()
+            val text = sparseText + "\n" + automaticText
             val heroClass = getSharedPreferences("arena_assistant", MODE_PRIVATE).getString("hero_class", "any") ?: "any"
             val matches = cardCatalog?.findFromOcr(text, heroClass).orEmpty()
             val tracker = deckTracker
@@ -164,9 +166,9 @@ class OverlayService : Service() {
                         "${it.name} — ${it.score} · ${it.scoreSource} ${if (bonus > 0) "(+$bonus колода)" else if (bonus < 0) "($bonus колода)" else ""}"
                     } +
                     "\n\nНажми кнопку с названием выбранной карты. Поправка по кривой и племенам приблизительная."
-            } else if (normalized.isNotBlank()) {
-                "Текст найден, но названия карт не совпали с текущим списком Арены.\n" + normalized.take(220)
-            } else "Ищу названия карт на экране…"
+            } else {
+                "Пока не вижу названия карт.\nОткрой экран выбора трёх карт Арены и подожди пару секунд. Если не помогло — проверь выбранный класс в главном окне."
+            }
             updateChoiceButtons(ranked)
             deckStatusText?.post { deckStatusText?.text = tracker?.summary() ?: "Колода: 0/30" }
             if (display != lastText) {
@@ -190,8 +192,8 @@ class OverlayService : Service() {
             container.removeAllViews()
             matches.forEach { card ->
                 container.addView(Button(this).apply {
-                    text = "Беру: ${card.name}"
-                    textSize = 9f
+                    text = "ВЗЯТЬ\n${card.name}\n${card.score}/100"
+                    textSize = 11f
                     maxLines = 2
                     setPadding(3, 3, 3, 3)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -233,7 +235,7 @@ class OverlayService : Service() {
         root.addView(header)
         resultText = TextView(this).apply {
             text = "Ожидаю разрешение на распознавание экрана…"
-            setTextColor(Color.WHITE); textSize = 12f; setPadding(0, 4, 0, 8)
+            setTextColor(Color.WHITE); textSize = 14f; setPadding(0, 4, 0, 8)
         }
         root.addView(resultText)
         deckStatusText = TextView(this).apply {
